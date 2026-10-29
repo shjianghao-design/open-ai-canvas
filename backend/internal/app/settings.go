@@ -496,7 +496,7 @@ func publishSettingsKey(path string, key []byte, link func(string, string) error
 		return err
 	}
 	defer dir.Close()
-	return dir.Sync()
+	return syncDirectory(dir)
 }
 
 func (s *Service) protectTaskSecrets(value interface{}) error {

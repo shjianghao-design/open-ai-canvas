@@ -5,12 +5,20 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"sync"
 	"syscall"
 	"testing"
 	"time"
 )
+
+// permsEnforcedOnOS 表示当前平台能真实反映 0600 这类 POSIX 权限位。
+// Windows 只有只读位，os.Chmod(0600) 后 Stat 仍返回 0666，
+// 因此权限断言只在 POSIX 平台生效，密钥本身的字节校验在所有平台照常执行。
+func permsEnforcedOnOS() bool {
+	return runtime.GOOS != "windows"
+}
 
 func TestSettingsEncryptionKeyPublication(t *testing.T) {
 	path := filepath.Join(t.TempDir(), ".settings-key")
@@ -21,7 +29,7 @@ func TestSettingsEncryptionKeyPublication(t *testing.T) {
 			t.Fatalf("incomplete temporary key: %v", err)
 		}
 		info, err := os.Stat(temp)
-		if err != nil || info.Mode().Perm() != 0600 {
+		if err != nil || (permsEnforcedOnOS() && info.Mode().Perm() != 0600) {
 			t.Fatalf("temporary permissions: %v", err)
 		}
 		if _, err := os.Stat(target); !os.IsNotExist(err) {
@@ -65,7 +73,7 @@ func TestSettingsEncryptionKeyLinkFallback(t *testing.T) {
 				t.Fatalf("key changed: %v", err)
 			}
 			info, err := os.Stat(path)
-			if err != nil || info.Mode().Perm() != 0600 {
+			if err != nil || (permsEnforcedOnOS() && info.Mode().Perm() != 0600) {
 				t.Fatalf("permissions: %v", err)
 			}
 		})
@@ -105,7 +113,7 @@ func TestSettingsEncryptionKeyConcurrentFirstUse(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if info.Mode().Perm() != 0600 {
+	if permsEnforcedOnOS() && info.Mode().Perm() != 0600 {
 		t.Fatalf("key permissions = %o", info.Mode().Perm())
 	}
 }
