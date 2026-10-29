@@ -23,6 +23,9 @@ type Host interface {
 	// 为空表示部署方未配置，此时调用方应退化为相对路径。
 	PublicBaseURL() string
 	EnsureSignupBonus(userID string) error
+	// EnsureMerchantAssignment 注册链路归属：新客户默认归平台自营商户。
+	// 幂等；失败时注册必须显式失败，避免产生无归属客户。
+	EnsureMerchantAssignment(userID string, sourceSiteID string) error
 	RecordActivity(userID string, event string, count int)
 	AllowRequest(ctx context.Context, key string, limit int, window time.Duration) (bool, error)
 	RequestRetryAfter(ctx context.Context, key string, window time.Duration) time.Duration
@@ -41,6 +44,7 @@ func (nopHost) SettingsEncryptionKey() ([]byte, error) { return nil, nil }
 func (nopHost) BrandName() string                      { return DefaultBrandName }
 func (nopHost) PublicBaseURL() string                  { return "" }
 func (nopHost) EnsureSignupBonus(string) error         { return nil }
+func (nopHost) EnsureMerchantAssignment(string, string) error { return nil }
 func (nopHost) RecordActivity(string, string, int)     {}
 func (nopHost) AllowRequest(context.Context, string, int, time.Duration) (bool, error) {
 	return true, nil

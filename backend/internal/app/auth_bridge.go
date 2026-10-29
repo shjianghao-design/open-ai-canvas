@@ -113,6 +113,14 @@ func (h authHost) EnsureSignupBonus(userID string) error {
 	return h.svc.ensureSignupBonus(userID)
 }
 
+func (h authHost) EnsureMerchantAssignment(userID string, sourceSiteID string) error {
+	if h.svc == nil {
+		return nil
+	}
+	_, err := h.svc.repo.AssignUserToPlatformMerchant(nil, userID, sourceSiteID)
+	return err
+}
+
 func (h authHost) RecordActivity(userID string, event string, count int) {
 	if h.svc == nil {
 		return

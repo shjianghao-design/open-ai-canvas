@@ -335,6 +335,9 @@ func (s *Service) CompleteLinuxDOLogin(stateValue string, code string, cookieVal
 	if err := s.host.EnsureSignupBonus(user.ID); err != nil {
 		return nil, err
 	}
+	if err := s.host.EnsureMerchantAssignment(user.ID, ""); err != nil {
+		return nil, err
+	}
 	now := time.Now()
 	user.LastLoginAt = &now
 	user.UpdatedAt = now

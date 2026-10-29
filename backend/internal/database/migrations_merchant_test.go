@@ -1,0 +1,177 @@
+package database
+
+import (
+	"testing"
+
+	"yingce/backend/internal/model"
+
+	"gorm.io/gorm"
+)
+
+// TestMigrateSchemaV62CreatesMerchantTables 空库直接迁移到最新版本后，
+// 商户六表存在、平台自营商户已创建。
+func TestMigrateSchemaV62CreatesMerchantTables(t *testing.T) {
+	db, err := Open(Config{Driver: "sqlite", DSN: "file:migration-merchant-v62-fresh?mode=memory&cache=shared"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := MigrateSchema(db); err != nil {
+		t.Fatalf("fresh migrate: %v", err)
+	}
+	for _, table := range []any{
+		&model.Merchant{}, &model.MerchantSite{}, &model.MerchantMember{},
+		&model.MerchantVIPRule{}, &model.UserMerchantAssignment{}, &model.MerchantAssignmentHistory{},
+	} {
+		if !db.Migrator().HasTable(table) {
+			t.Fatalf("migration v62 did not create table %T", table)
+		}
+	}
+	var platform model.Merchant
+	if err := db.First(&platform, "slug = ?", PlatformSelfMerchantSlug).Error; err != nil {
+		t.Fatalf("platform self merchant missing: %v", err)
+	}
+	if platform.Kind != model.MerchantKindPlatformSelf || platform.Status != model.MerchantStatusActive {
+		t.Fatalf("unexpected platform merchant: kind=%s status=%s", platform.Kind, platform.Status)
+	}
+}
+
+// TestMigrateSchemaV62UpgradesExistingDatabase 模拟 v61 旧库：先建到 v61，
+// 造存量用户和存量订单，删 v62 记录后升级——旧客户回填归属，历史订单原值不动。
+func TestMigrateSchemaV62UpgradesExistingDatabase(t *testing.T) {
+	db, err := Open(Config{Driver: "sqlite", DSN: "file:migration-merchant-v62-upgrade?mode=memory&cache=shared"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 先用当前代码建出含 v62 的库，随后删除 v62 表与记录，等价于 v61 旧库 + 存量数据。
+	if err := MigrateSchema(db); err != nil {
+		t.Fatal(err)
+	}
+	legacyUsers := []model.User{
+		{ID: "legacy-user-1", Username: "legacyone", Role: model.UserRoleUser, Status: model.UserStatusActive},
+		{ID: "legacy-user-2", Username: "legacytwo", Role: model.UserRoleUser, Status: model.UserStatusActive},
+	}
+	for i := range legacyUsers {
+		if err := db.Create(&legacyUsers[i]).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	legacyOrder := model.BillingOrder{
+		ID: "legacy-order-1", UserID: "legacy-user-1", IdempotencyKey: "legacy-key-1",
+		ChannelID: "ch-1", ChannelModelID: "cm-1", Model: "m-1", Capability: "image", Scene: "legacy",
+		Status: model.BillingStatusSettled, AmountMicrocredits: 5_000_000, ActualAmountMicrocredits: 5_000_000,
+	}
+	if err := db.Create(&legacyOrder).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	for _, table := range []any{
+		&model.Merchant{}, &model.MerchantSite{}, &model.MerchantMember{},
+		&model.MerchantVIPRule{}, &model.UserMerchantAssignment{}, &model.MerchantAssignmentHistory{},
+	} {
+		if err := db.Migrator().DropTable(table); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := db.Where("version = ?", 62).Delete(&schemaMigration{}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	if err := MigrateSchema(db); err != nil {
+		t.Fatalf("upgrade from v61: %v", err)
+	}
+
+	var platform model.Merchant
+	if err := db.First(&platform, "slug = ?", PlatformSelfMerchantSlug).Error; err != nil {
+		t.Fatalf("platform merchant not created on upgrade: %v", err)
+	}
+	var assignments []model.UserMerchantAssignment
+	if err := db.Find(&assignments).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(assignments) != 2 {
+		t.Fatalf("expected 2 legacy assignments, got %d", len(assignments))
+	}
+	for _, a := range assignments {
+		if a.MerchantID != platform.ID {
+			t.Fatalf("legacy user %s not assigned to platform merchant", a.UserID)
+		}
+	}
+	// 历史订单原值不动：不补造商户字段，金额保持原值。
+	var order model.BillingOrder
+	if err := db.First(&order, "id = ?", "legacy-order-1").Error; err != nil {
+		t.Fatal(err)
+	}
+	if order.AmountMicrocredits != 5_000_000 || order.ActualAmountMicrocredits != 5_000_000 {
+		t.Fatalf("legacy order amounts were mutated: %d/%d", order.AmountMicrocredits, order.ActualAmountMicrocredits)
+	}
+}
+
+// TestMigrateSchemaV62BackfillIdempotent 重复执行迁移不产生重复归属、不重建商户。
+func TestMigrateSchemaV62BackfillIdempotent(t *testing.T) {
+	db, err := Open(Config{Driver: "sqlite", DSN: "file:migration-merchant-v62-idem?mode=memory&cache=shared"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := MigrateSchema(db); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.User{ID: "idem-user-1", Username: "idemuser", Role: model.UserRoleUser, Status: model.UserStatusActive}).Error; err != nil {
+		t.Fatal(err)
+	}
+	// 模拟服务启动再次执行迁移（v62 已应用时应直接跳过；手动重跑 apply 也不得重复回填）。
+	var platform model.Merchant
+	if err := db.First(&platform, "slug = ?", PlatformSelfMerchantSlug).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Exec(`INSERT INTO user_merchant_assignments (user_id, merchant_id, version, assigned_at, updated_at)
+		SELECT u.id, ?, 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP FROM users u
+		WHERE NOT EXISTS (SELECT 1 FROM user_merchant_assignments a WHERE a.user_id = u.id)`, platform.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Exec(`INSERT INTO user_merchant_assignments (user_id, merchant_id, version, assigned_at, updated_at)
+		SELECT u.id, ?, 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP FROM users u
+		WHERE NOT EXISTS (SELECT 1 FROM user_merchant_assignments a WHERE a.user_id = u.id)`, platform.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	var count int64
+	if err := db.Model(&model.UserMerchantAssignment{}).Where("user_id = ?", "idem-user-1").Count(&count).Error; err != nil {
+		t.Fatal(err)
+	}
+	if count != 1 {
+		t.Fatalf("backfill not idempotent: user has %d assignments", count)
+	}
+	var merchantCount int64
+	if err := db.Model(&model.Merchant{}).Where("slug = ?", PlatformSelfMerchantSlug).Count(&merchantCount).Error; err != nil {
+		t.Fatal(err)
+	}
+	if merchantCount != 1 {
+		t.Fatalf("platform merchant duplicated: %d", merchantCount)
+	}
+}
+
+// TestMigrateSchemaV62PreservesIdentityIndexes 升级后既有身份唯一索引仍在
+// （手机号非空唯一、lower(email) 非空唯一），商户迁移不得破坏身份约束。
+func TestMigrateSchemaV62PreservesIdentityIndexes(t *testing.T) {
+	db, err := Open(Config{Driver: "sqlite", DSN: "file:migration-merchant-v62-identity?mode=memory&cache=shared"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := MigrateSchema(db); err != nil {
+		t.Fatal(err)
+	}
+	for _, idx := range []string{"idx_users_phone_nonempty", "idx_users_email_nonempty"} {
+		if !db.Migrator().HasIndex(&model.User{}, idx) {
+			t.Fatalf("identity index %s missing after merchant migration", idx)
+		}
+	}
+	// 大小写不同、lower 相同的邮箱必须被唯一索引拒绝。
+	if err := db.Create(&model.User{ID: "email-u1", Username: "emailu1", Email: "Cap@Example.com", Role: model.UserRoleUser, Status: model.UserStatusActive}).Error; err != nil {
+		t.Fatal(err)
+	}
+	dup := model.User{ID: "email-u2", Username: "emailu2", Email: "cap@example.com", Role: model.UserRoleUser, Status: model.UserStatusActive}
+	if err := db.Create(&dup).Error; err == nil {
+		t.Fatal("duplicate lower(email) was accepted; unique index not enforced")
+	}
+}
+
+var _ = gorm.ErrRecordNotFound

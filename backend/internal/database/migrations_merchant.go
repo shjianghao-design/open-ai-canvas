@@ -1,0 +1,62 @@
+package database
+
+import (
+	"fmt"
+
+	"yingce/backend/internal/model"
+
+	"gorm.io/gorm"
+)
+
+// PlatformSelfMerchantSlug 平台自营商户的固定标识。
+// 旧客户统一归入该商户；历史订单不补造商户分佣，不自动追发佣金。
+const PlatformSelfMerchantSlug = "platform-self"
+
+// migrateMerchantTenancyBase 建立多商户数据基础（M1）：
+// 1. 建商户、站点域名、成员、VIP 规则、客户归属、归属历史表；
+// 2. 创建平台自营商户（幂等）；
+// 3. 旧客户回填归属到平台自营（不改动任何用户身份或资产数据）。
+func migrateMerchantTenancyBase(db *gorm.DB) error {
+	if err := db.AutoMigrate(
+		&model.Merchant{},
+		&model.MerchantSite{},
+		&model.MerchantMember{},
+		&model.MerchantVIPRule{},
+		&model.UserMerchantAssignment{},
+		&model.MerchantAssignmentHistory{},
+	); err != nil {
+		return fmt.Errorf("创建商户表：%w", err)
+	}
+
+	var platform model.Merchant
+	err := db.First(&platform, "slug = ?", PlatformSelfMerchantSlug).Error
+	if err != nil {
+		if err != gorm.ErrRecordNotFound {
+			return fmt.Errorf("查询平台自营商户：%w", err)
+		}
+		platform = model.Merchant{
+			Name: "平台自营",
+			Slug: PlatformSelfMerchantSlug,
+			Kind: model.MerchantKindPlatformSelf,
+			Status: model.MerchantStatusActive,
+			Note: "迁移 v62 创建：承载升级前全部存量客户归属",
+		}
+		if err := db.Create(&platform).Error; err != nil {
+			return fmt.Errorf("创建平台自营商户：%w", err)
+		}
+	}
+	if platform.Kind != model.MerchantKindPlatformSelf || platform.Status != model.MerchantStatusActive {
+		return fmt.Errorf("平台自营商户状态异常：slug=%s kind=%s status=%s", platform.Slug, platform.Kind, platform.Status)
+	}
+
+	// 旧客户归属回填：只补缺失，不覆盖既有归属（幂等，可重复执行）。
+	// 历史订单不回填商户快照——升级前订单保持原值，不补造历史分佣。
+	if err := db.Exec(`INSERT INTO user_merchant_assignments (user_id, merchant_id, version, assigned_at, updated_at)
+		SELECT u.id, ?, 1, COALESCE(u.created_at, CURRENT_TIMESTAMP), CURRENT_TIMESTAMP
+		FROM users u
+		WHERE NOT EXISTS (SELECT 1 FROM user_merchant_assignments a WHERE a.user_id = u.id)`,
+		platform.ID).Error; err != nil {
+		return fmt.Errorf("回填旧客户归属：%w", err)
+	}
+	return nil
+}

@@ -355,6 +355,9 @@ func (s *Service) CompleteGoogleLogin(ctx context.Context, stateValue, code stri
 	if err := s.host.EnsureSignupBonus(user.ID); err != nil {
 		return nil, err
 	}
+	if err := s.host.EnsureMerchantAssignment(user.ID, ""); err != nil {
+		return nil, err
+	}
 	now := time.Now()
 	if err := s.repo.UpdateUserLoginTime(user.ID, now); err != nil {
 		return nil, err
