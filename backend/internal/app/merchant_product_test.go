@@ -311,6 +311,87 @@ func TestSplitActualAmountForCommission(t *testing.T) {
 	}
 }
 
+// F1 整改：下单接线错误传播——停用商户/下架/报价未生效必须拒绝下单，
+// 只有未授权与无归属回退平台原价。直接测 applyMerchantOfferPricing 的行为契约。
+func TestApplyMerchantOfferPricingErrorPropagation(t *testing.T) {
+	db := merchantProductDB(t)
+	svc, jia, yi, admin, cm := seedMerchantProductWorld(t, db)
+	grantActive(t, db, jia.ID, cm.ID)
+	if err := svc.AdminSetSupplyPrice(admin, cm.ID, 80_000_000); err != nil {
+		t.Fatal(err)
+	}
+	owner := &model.User{ID: "owner-jia", Role: model.UserRoleUser, Status: model.UserStatusActive}
+	if _, err := svc.MerchantSetOffer(owner, jia.ID, MerchantOfferInput{ChannelModelID: cm.ID, SalePriceMicrocredits: 100_000_000, Enabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	// 归属记录：客户归属甲。
+	if err := db.Create(&model.UserMerchantAssignment{UserID: owner.ID, MerchantID: jia.ID, Version: 1, AssignedAt: time.Now().UTC()}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	// 场景 1：授权商品 + 正常报价 → 快照写入成功。
+	order := &model.BillingOrder{ChannelModelID: cm.ID, Quantity: 1, MultiplierBasisPoints: 10_000}
+	if err := svc.applyMerchantOfferPricing(order, owner.ID); err != nil {
+		t.Fatalf("active grant should pass, got %v", err)
+	}
+	if order.OwnerMerchantID != jia.ID || order.MerchantVIPBps != 10000 {
+		t.Fatalf("snapshot missing: owner=%q bps=%d", order.OwnerMerchantID, order.MerchantVIPBps)
+	}
+
+	// 场景 2：商品下架（授权禁用）→ 下单被拒绝（错误向上传播）。
+	grant := &model.MerchantProductGrant{}
+	if err := db.First(grant, "merchant_id = ? AND channel_model_id = ?", jia.ID, cm.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Model(grant).Update("status", model.MerchantGrantDisabled).Error; err != nil {
+		t.Fatal(err)
+	}
+	order2 := &model.BillingOrder{ChannelModelID: cm.ID, Quantity: 1, MultiplierBasisPoints: 10_000}
+	if err := svc.applyMerchantOfferPricing(order2, owner.ID); !errors.Is(err, ErrProductDisabledForSale) {
+		t.Fatalf("disabled grant must reject order, got %v", err)
+	}
+	// 恢复授权，报价停用 → 同样拒绝。
+	if err := db.Model(grant).Update("status", model.MerchantGrantActive).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Model(&model.MerchantProductOffer{}).Where("merchant_id = ?", jia.ID).Update("enabled", false).Error; err != nil {
+		t.Fatal(err)
+	}
+	order3 := &model.BillingOrder{ChannelModelID: cm.ID, Quantity: 1, MultiplierBasisPoints: 10_000}
+	if err := svc.applyMerchantOfferPricing(order3, owner.ID); !errors.Is(err, ErrProductDisabledForSale) {
+		t.Fatalf("disabled offer must reject order, got %v", err)
+	}
+
+	// 场景 3：停用商户（乙）→ 拒绝下单。
+	yiOwner := &model.User{ID: "owner-yi", Role: model.UserRoleUser, Status: model.UserStatusActive}
+	if err := db.Create(yiOwner).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.MerchantMember{ID: kernel.NewID(), MerchantID: yi.ID, UserID: yiOwner.ID, Role: model.MerchantMemberOwner, Status: model.MerchantMemberActive}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.UserMerchantAssignment{UserID: yiOwner.ID, MerchantID: yi.ID, Version: 1, AssignedAt: time.Now().UTC()}).Error; err != nil {
+		t.Fatal(err)
+	}
+	order4 := &model.BillingOrder{ChannelModelID: cm.ID, Quantity: 1, MultiplierBasisPoints: 10_000}
+	if err := svc.applyMerchantOfferPricing(order4, yiOwner.ID); err == nil {
+		t.Fatal("disabled merchant must reject order")
+	}
+
+	// 场景 4（对照）：未授权商品 → 回退平台原价（nil，不改单）。
+	cm2 := &model.ChannelModel{ID: "cm-2", ChannelID: "ch-1", ModelKey: "m-2", DisplayName: "商品二", Capability: "image", BillingMode: "fixed_request", UnitPriceMicrocredits: 50_000_000, Enabled: true, PriceConfigured: true}
+	if err := db.Create(cm2).Error; err != nil {
+		t.Fatal(err)
+	}
+	order5 := &model.BillingOrder{ChannelModelID: cm2.ID, Quantity: 1, MultiplierBasisPoints: 10_000, UnitPriceMicrocredits: 50_000_000, AmountMicrocredits: 50_000_000}
+	if err := svc.applyMerchantOfferPricing(order5, owner.ID); err != nil {
+		t.Fatalf("unauthorized product should fall back silently, got %v", err)
+	}
+	if order5.OwnerMerchantID != "" {
+		t.Fatal("fallback order must not carry merchant snapshot")
+	}
+}
+
 // 快照隔离：改价后旧快照订单金额不变（旧报价与新配置冲突门槛）。
 func TestQuoteSnapshotIsolation(t *testing.T) {
 	order := &model.BillingOrder{Quantity: 1, MultiplierBasisPoints: 10_000}
