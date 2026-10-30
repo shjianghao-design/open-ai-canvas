@@ -3,6 +3,7 @@ package handler
 import (
 	"errors"
 	"net/http"
+	"strconv"
 
 	"yingce/backend/internal/service"
 
@@ -76,5 +77,30 @@ func RegisterMerchantRoutes(r *gin.RouterGroup, svc *service.Service) {
 			return
 		}
 		ok(c, offers)
+	})
+
+	// M4：商户查自己佣金流水（分页）。
+	g.GET("/commissions", func(c *gin.Context) {
+		user, err := currentUser(c, svc)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		merchant := MerchantFromContext(c)
+		if merchant == nil {
+			fail(c, http.StatusInternalServerError, errors.New("商户上下文缺失"))
+			return
+		}
+		page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
+		limit, _ := strconv.Atoi(c.DefaultQuery("limit", "50"))
+		if page < 1 {
+			page = 1
+		}
+		items, total, err := svc.MerchantCommissionsSelf(user, merchant.ID, limit, (page-1)*limit)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		ok(c, gin.H{"items": items, "total": total})
 	})
 }

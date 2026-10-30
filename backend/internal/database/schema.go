@@ -67,6 +67,7 @@ func Models() []any {
 		&model.MerchantAssignmentHistory{},
 		&model.MerchantProductGrant{},
 		&model.MerchantProductOffer{},
+		&model.MerchantCommissionLedger{},
 		&model.AdminAuditEvent{},
 		&model.UserDailyActivity{},
 		&model.SystemSetting{},

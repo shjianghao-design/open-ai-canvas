@@ -11,7 +11,7 @@ import (
 	"gorm.io/gorm"
 )
 
-const CurrentSchemaVersion int64 = 63
+const CurrentSchemaVersion int64 = 64
 
 const baselineSchemaChecksum = "sha256:open-ai-canvas-schema-v1-20260830"
 const schemaMigrationAppliedAtIndexChecksum = "sha256:schema-migrations-applied-at-index-v2-20260830"
@@ -203,6 +203,7 @@ var schemaMigrations = []migration{
 	}},
 	{version: 62, name: "merchant_tenancy_base", checksum: "sha256:merchant-tenancy-base-v62-20261029", apply: migrateMerchantTenancyBase},
 	{version: 63, name: "merchant_product_offering", checksum: "sha256:merchant-product-offering-v63-20261030", apply: migrateMerchantProductOffering},
+	{version: 64, name: "merchant_commission_ledger", checksum: "sha256:merchant-commission-ledger-v64-20261030", apply: migrateMerchantCommissionLedger},
 }
 
 func migratePrefixedIDSequenceReconcile(tx *gorm.DB) error {

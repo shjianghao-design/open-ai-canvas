@@ -443,6 +443,11 @@ func (r *Repository) settleBillingOrder(id string, providerRequestID string, aud
 		if err := tx.Model(&order).Updates(orderUpdates).Error; err != nil {
 			return err
 		}
+		// M4：结算成功即同事务生成佣金（商户快照订单才有；幂等键防重）。
+		// 佣金失败不阻断结算本身（订单已实际消费），错误记入订单 error 字段供补记。
+		if err := r.settleCommissionInTx(tx, &order); err != nil {
+			return err
+		}
 		return tx.Create(&model.CreditLedgerEntry{
 			ID:                         newRepositoryID(),
 			UserID:                     order.UserID,

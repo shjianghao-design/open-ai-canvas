@@ -15,6 +15,9 @@ type User struct {
 	AvatarVersion   string     `json:"-" gorm:"size:36"`
 	Role            UserRole   `json:"role" gorm:"index;size:24"`
 	Status          UserStatus `json:"status" gorm:"index;size:24"`
+	// M4：VIP 档位（0=无档位无折扣，1/2/3 按归属商户 MerchantVIPRule 取折扣）。
+	// 一期仅平台管理员手工指定，不做自动升级。
+	VIPLevel        int        `json:"vipLevel" gorm:"not null;default:0"`
 	PasswordHash    string     `json:"-"`
 	LastLoginAt     *time.Time `json:"lastLoginAt"`
 	CreatedAt       time.Time  `json:"createdAt"`

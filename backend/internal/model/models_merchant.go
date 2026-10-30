@@ -25,6 +25,9 @@ type Merchant struct {
 	Status      MerchantStatus  `json:"status" gorm:"size:16;index"`
 	Note        string          `json:"note,omitempty" gorm:"size:500"`
 	SettingsJSON string         `json:"-" gorm:"type:text"`
+	// M4：佣金费率（万分比，500=5%），平台管理员按商户配置；0 = 不计佣。
+	// 语义：佣金 = 客户实际支付现金部分 × CommissionBps ÷ 10000（B 方案：售价比例）。
+	CommissionBps int64         `json:"commissionBps" gorm:"not null;default:0"`
 	CreatedAt   time.Time       `json:"createdAt"`
 	UpdatedAt   time.Time       `json:"updatedAt"`
 }

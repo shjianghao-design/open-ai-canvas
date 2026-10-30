@@ -261,4 +261,65 @@ func RegisterMerchantAdminRoutes(r *gin.RouterGroup, svc *service.Service) {
 		}
 		ok(c, gin.H{"channelModelId": req.ChannelModelID, "supplyPriceMicrocredits": req.SupplyPriceMicrocredits})
 	})
+
+	// M4：佣金费率配置 / 全量佣金流水 / 用户 VIP 档位（平台管理员）。
+	g.POST("/:id/commission-rate", func(c *gin.Context) {
+		user, err := currentUser(c, svc)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		var req struct {
+			CommissionBps int64 `json:"commissionBps"`
+		}
+		if err := c.ShouldBindJSON(&req); err != nil {
+			fail(c, http.StatusBadRequest, err)
+			return
+		}
+		merchant, err := svc.AdminSetMerchantCommissionRate(user, c.Param("id"), req.CommissionBps)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		ok(c, gin.H{"merchantId": merchant.ID, "commissionBps": merchant.CommissionBps})
+	})
+
+	g.GET("/commissions", func(c *gin.Context) {
+		user, err := currentUser(c, svc)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
+		limit, _ := strconv.Atoi(c.DefaultQuery("limit", "50"))
+		if page < 1 {
+			page = 1
+		}
+		items, total, err := svc.AdminCommissions(user, c.Query("merchantId"), limit, (page-1)*limit)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		ok(c, gin.H{"items": items, "total": total})
+	})
+
+	g.POST("/users/:userId/vip-level", func(c *gin.Context) {
+		user, err := currentUser(c, svc)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		var req struct {
+			Level int `json:"level"`
+		}
+		if err := c.ShouldBindJSON(&req); err != nil {
+			fail(c, http.StatusBadRequest, err)
+			return
+		}
+		if err := svc.AdminSetUserVIPLevel(user, c.Param("userId"), req.Level); err != nil {
+			failService(c, err)
+			return
+		}
+		ok(c, gin.H{"userId": c.Param("userId"), "vipLevel": req.Level})
+	})
 }

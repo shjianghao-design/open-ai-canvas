@@ -157,6 +157,8 @@ func newService(repo *repository.Repository, dataDir string) *Service {
 	service.taskRouteExecutor = newTaskRouteExecutor(service)
 	service.taskWorkerCoordinator = newTaskWorkerCoordinator(service)
 	service.taskLifecycleCoordinator = newTaskLifecycleCoordinator(service)
+	// M4：佣金生成钩子（结算事务内调用；幂等键防重，失败回滚结算事务）。
+	service.InitCommissionHook()
 	service.skills = skills.New(service.repo, service.dataDir, service.runWorkerLoop)
 	service.tools = tools.New(service.repo)
 	service.prompts = prompts.New(service.repo, promptAdminGate{svc: service})

@@ -687,7 +687,14 @@ func (s *Service) applyMerchantOfferPricing(order *model.BillingOrder, userID st
 	if err != nil {
 		return nil // 无归属记录（历史用户）→ 平台原价
 	}
-	quote, err := s.MerchantQuoteForOrder(assignment.MerchantID, "", "", order.ChannelModelID, 0)
+	// M4：按用户 VIP 档位取折扣（0=无档位无折扣）。
+	// gorm 命名策略：VIPLevel → v_ip_level 列。
+	vipLevel := 0
+	var owner model.User
+	if err := s.repo.DB().Select("v_ip_level AS vip_level").First(&owner, "id = ?", userID).Error; err == nil {
+		vipLevel = owner.VIPLevel
+	}
+	quote, err := s.MerchantQuoteForOrder(assignment.MerchantID, "", "", order.ChannelModelID, vipLevel)
 	if err != nil {
 		// 未授权（含授权记录不存在）→ 平台原价；其余校验失败 → 拒绝下单。
 		if errors.Is(err, repository.ErrMerchantGrantNotFound) {
