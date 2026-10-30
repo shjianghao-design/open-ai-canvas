@@ -1,20 +1,62 @@
 package database
 
 import (
+	"fmt"
+	"os"
+	"strings"
 	"testing"
+	"time"
 
 	"yingce/backend/internal/model"
 
 	"gorm.io/gorm"
 )
 
+// merchantTestDB 迁移测试数据库：配置 CANVAS_TEST_POSTGRES_DSN 时用 PostgreSQL
+// （独立 schema 隔离，测试后删除），否则回退内存 SQLite。
+// PG 下 gorm 默认命名策略会把 MerchantVIPRule 映射为 merchant_v_ip_rules，
+// HasTable 断言用结构体解析，两种驱动下均正确。
+func merchantTestDB(t *testing.T) *gorm.DB {
+	t.Helper()
+	dsn := strings.TrimSpace(os.Getenv("CANVAS_TEST_POSTGRES_DSN"))
+	if dsn == "" {
+		db, err := Open(Config{Driver: "sqlite", DSN: "file:" + strings.ReplaceAll(t.Name(), "/", "_") + "?mode=memory&cache=shared"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return db
+	}
+	base, err := Open(Config{Driver: "postgres", DSN: dsn})
+	if err != nil {
+		t.Fatalf("open postgres: %v", err)
+	}
+	baseSQL, err := base.DB()
+	if err != nil {
+		t.Fatalf("postgres sql db: %v", err)
+	}
+	schemaName := fmt.Sprintf("merchant_migrate_%d", time.Now().UnixNano())
+	if err := base.Exec(`CREATE SCHEMA "` + schemaName + `"`).Error; err != nil {
+		t.Fatalf("create test schema: %v", err)
+	}
+	t.Cleanup(func() {
+		_ = base.Exec(`DROP SCHEMA IF EXISTS "` + schemaName + `" CASCADE`).Error
+		_ = baseSQL.Close()
+	})
+	testDSN, err := postgresDSNWithSearchPath(dsn, schemaName)
+	if err != nil {
+		t.Fatalf("test postgres dsn: %v", err)
+	}
+	db, err := Open(Config{Driver: "postgres", DSN: testDSN})
+	if err != nil {
+		t.Fatalf("open test schema: %v", err)
+	}
+	return db
+}
+
 // TestMigrateSchemaV62CreatesMerchantTables 空库直接迁移到最新版本后，
 // 商户六表存在、平台自营商户已创建。
 func TestMigrateSchemaV62CreatesMerchantTables(t *testing.T) {
-	db, err := Open(Config{Driver: "sqlite", DSN: "file:migration-merchant-v62-fresh?mode=memory&cache=shared"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	db := merchantTestDB(t)
 	if err := MigrateSchema(db); err != nil {
 		t.Fatalf("fresh migrate: %v", err)
 	}
@@ -38,10 +80,7 @@ func TestMigrateSchemaV62CreatesMerchantTables(t *testing.T) {
 // TestMigrateSchemaV62UpgradesExistingDatabase 模拟 v61 旧库：先建到 v61，
 // 造存量用户和存量订单，删 v62 记录后升级——旧客户回填归属，历史订单原值不动。
 func TestMigrateSchemaV62UpgradesExistingDatabase(t *testing.T) {
-	db, err := Open(Config{Driver: "sqlite", DSN: "file:migration-merchant-v62-upgrade?mode=memory&cache=shared"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	db := merchantTestDB(t)
 	// 先用当前代码建出含 v62 的库，随后删除 v62 表与记录，等价于 v61 旧库 + 存量数据。
 	if err := MigrateSchema(db); err != nil {
 		t.Fatal(err)
@@ -108,10 +147,7 @@ func TestMigrateSchemaV62UpgradesExistingDatabase(t *testing.T) {
 
 // TestMigrateSchemaV62BackfillIdempotent 重复执行迁移不产生重复归属、不重建商户。
 func TestMigrateSchemaV62BackfillIdempotent(t *testing.T) {
-	db, err := Open(Config{Driver: "sqlite", DSN: "file:migration-merchant-v62-idem?mode=memory&cache=shared"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	db := merchantTestDB(t)
 	if err := MigrateSchema(db); err != nil {
 		t.Fatal(err)
 	}
@@ -152,10 +188,7 @@ func TestMigrateSchemaV62BackfillIdempotent(t *testing.T) {
 // TestMigrateSchemaV62PreservesIdentityIndexes 升级后既有身份唯一索引仍在
 // （手机号非空唯一、lower(email) 非空唯一），商户迁移不得破坏身份约束。
 func TestMigrateSchemaV62PreservesIdentityIndexes(t *testing.T) {
-	db, err := Open(Config{Driver: "sqlite", DSN: "file:migration-merchant-v62-identity?mode=memory&cache=shared"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	db := merchantTestDB(t)
 	if err := MigrateSchema(db); err != nil {
 		t.Fatal(err)
 	}

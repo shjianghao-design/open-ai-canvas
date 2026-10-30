@@ -1,0 +1,204 @@
+package handler
+
+import (
+	"net/http"
+	"strconv"
+
+	"yingce/backend/internal/app"
+	"yingce/backend/internal/service"
+
+	"github.com/gin-gonic/gin"
+)
+
+// 商户管理 API（M2 最小集）。全部挂认证路由；权限在服务层判定。
+func RegisterMerchantAdminRoutes(r *gin.RouterGroup, svc *service.Service) {
+	g := r.Group("/admin/merchants")
+
+	g.GET("", func(c *gin.Context) {
+		user, err := currentUser(c, svc)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
+		limit, _ := strconv.Atoi(c.DefaultQuery("limit", "50"))
+		result, err := svc.AdminMerchantPage(user, page, limit, c.Query("name"))
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		ok(c, result)
+	})
+
+	g.POST("", func(c *gin.Context) {
+		user, err := currentUser(c, svc)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		var req app.CreateMerchantRequest
+		if err := c.ShouldBindJSON(&req); err != nil {
+			fail(c, http.StatusBadRequest, err)
+			return
+		}
+		merchant, err := svc.AdminCreateMerchant(user, req)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		ok(c, merchant)
+	})
+
+	g.GET("/:id", func(c *gin.Context) {
+		user, err := currentUser(c, svc)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		merchant, err := svc.AdminMerchantDetail(user, c.Param("id"))
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		ok(c, merchant)
+	})
+
+	g.POST("/:id/status", func(c *gin.Context) {
+		user, err := currentUser(c, svc)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		var req struct {
+			Status string `json:"status"`
+		}
+		if err := c.ShouldBindJSON(&req); err != nil {
+			fail(c, http.StatusBadRequest, err)
+			return
+		}
+		if err := svc.AdminSetMerchantStatus(user, c.Param("id"), req.Status); err != nil {
+			failService(c, err)
+			return
+		}
+		ok(c, gin.H{"status": req.Status})
+	})
+
+	g.GET("/:id/sites", func(c *gin.Context) {
+		user, err := currentUser(c, svc)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		sites, err := svc.AdminSites(user, c.Param("id"))
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		ok(c, sites)
+	})
+
+	g.POST("/sites", func(c *gin.Context) {
+		user, err := currentUser(c, svc)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		var req app.RegisterSiteRequest
+		if err := c.ShouldBindJSON(&req); err != nil {
+			fail(c, http.StatusBadRequest, err)
+			return
+		}
+		site, err := svc.AdminRegisterSite(user, req)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		ok(c, site)
+	})
+
+	g.POST("/sites/:id/status", func(c *gin.Context) {
+		user, err := currentUser(c, svc)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		var req struct {
+			Status string `json:"status"`
+		}
+		if err := c.ShouldBindJSON(&req); err != nil {
+			fail(c, http.StatusBadRequest, err)
+			return
+		}
+		site, err := svc.AdminSetSiteStatus(user, c.Param("id"), req.Status)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		ok(c, site)
+	})
+
+	g.GET("/:id/members", func(c *gin.Context) {
+		user, err := currentUser(c, svc)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		members, err := svc.AdminMembers(user, c.Param("id"))
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		ok(c, members)
+	})
+
+	g.GET("/:id/customers", func(c *gin.Context) {
+		user, err := currentUser(c, svc)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
+		limit, _ := strconv.Atoi(c.DefaultQuery("limit", "50"))
+		result, err := svc.AdminMerchantCustomers(user, c.Param("id"), page, limit)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		ok(c, result)
+	})
+
+	g.POST("/reassign", func(c *gin.Context) {
+		user, err := currentUser(c, svc)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		var req app.ReassignCustomerRequest
+		if err := c.ShouldBindJSON(&req); err != nil {
+			fail(c, http.StatusBadRequest, err)
+			return
+		}
+		assignment, err := svc.AdminReassignCustomer(user, req)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		ok(c, assignment)
+	})
+
+	g.GET("/reassign-history/:userId", func(c *gin.Context) {
+		user, err := currentUser(c, svc)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
+		limit, _ := strconv.Atoi(c.DefaultQuery("limit", "50"))
+		items, total, err := svc.AdminAssignmentHistory(user, c.Param("userId"), page, limit)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		ok(c, gin.H{"items": items, "total": total})
+	})
+}

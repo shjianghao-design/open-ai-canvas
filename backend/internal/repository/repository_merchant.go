@@ -3,10 +3,12 @@ package repository
 import (
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"yingce/backend/internal/model"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -35,7 +37,212 @@ var (
 	ErrMerchantNotFound          = errors.New("目标商户不存在")
 	ErrMerchantNotActive         = errors.New("目标商户已停用，不能转入")
 	ErrAssignmentUnchanged       = errors.New("客户已属于该商户")
+	ErrMerchantMemberNotFound    = errors.New("商户成员不存在")
+	ErrMerchantSiteNotFound      = errors.New("站点域名未登记")
+	ErrMerchantSlugTaken         = errors.New("商户标识已被使用")
+	ErrMerchantSiteDomainTaken   = errors.New("域名已登记给其他商户")
 )
+
+// Merchant 按 ID 查询商户。
+func (r *Repository) Merchant(id string) (*model.Merchant, error) {
+	var merchant model.Merchant
+	if err := r.db.First(&merchant, "id = ?", id).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, ErrMerchantNotFound
+		}
+		return nil, err
+	}
+	return &merchant, nil
+}
+
+// MerchantBySlug 按 slug 查询商户。
+func (r *Repository) MerchantBySlug(slug string) (*model.Merchant, error) {
+	var merchant model.Merchant
+	if err := r.db.First(&merchant, "slug = ?", slug).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, ErrMerchantNotFound
+		}
+		return nil, err
+	}
+	return &merchant, nil
+}
+
+// MerchantPage 商户分页（新→旧），name 模糊过滤可选（lower+LIKE，跨方言）。
+func (r *Repository) MerchantPage(page int, limit int, name string) ([]model.Merchant, int64, error) {
+	if page < 1 {
+		page = 1
+	}
+	if limit < 1 || limit > 200 {
+		limit = 50
+	}
+	query := r.db.Model(&model.Merchant{})
+	if name != "" {
+		query = query.Where("lower(name) LIKE ?", "%"+strings.ToLower(name)+"%")
+	}
+	var total int64
+	if err := query.Count(&total).Error; err != nil {
+		return nil, 0, err
+	}
+	var items []model.Merchant
+	if err := query.Order("created_at DESC").Offset((page - 1) * limit).Limit(limit).Find(&items).Error; err != nil {
+		return nil, 0, err
+	}
+	return items, total, nil
+}
+
+// isUniqueViolation 跨方言唯一约束冲突判断（SQLite "UNIQUE constraint failed" / PG 23505）。
+func isUniqueViolation(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := err.Error()
+	if strings.Contains(msg, "UNIQUE constraint failed") || strings.Contains(msg, "duplicate key value violates unique constraint") {
+		return true
+	}
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) {
+		return pgErr.Code == "23505"
+	}
+	return false
+}
+
+// CreateMerchant 创建商户（slug 唯一冲突返回 ErrMerchantSlugTaken）。
+func (r *Repository) CreateMerchant(merchant *model.Merchant) error {
+	err := r.db.Create(merchant).Error
+	if err != nil && isUniqueViolation(err) {
+		return ErrMerchantSlugTaken
+	}
+	return err
+}
+
+// UpdateMerchantStatus 停用/启用商户。
+func (r *Repository) UpdateMerchantStatus(id string, status model.MerchantStatus) error {
+	result := r.db.Model(&model.Merchant{}).Where("id = ?", id).
+		Updates(map[string]any{"status": status, "updated_at": time.Now()})
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected == 0 {
+		return ErrMerchantNotFound
+	}
+	return nil
+}
+
+// MerchantSiteByID 按 ID 查询站点。
+func (r *Repository) MerchantSiteByID(id string) (*model.MerchantSite, error) {
+	var site model.MerchantSite
+	if err := r.db.First(&site, "id = ?", id).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, ErrMerchantSiteNotFound
+		}
+		return nil, err
+	}
+	return &site, nil
+}
+
+// MerchantSiteByDomain 域名 → 站点（域名已小写归一）。
+func (r *Repository) MerchantSiteByDomain(domain string) (*model.MerchantSite, error) {
+	var site model.MerchantSite
+	if err := r.db.First(&site, "domain = ?", domain).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, ErrMerchantSiteNotFound
+		}
+		return nil, err
+	}
+	return &site, nil
+}
+
+// MerchantSites 商户的全部站点。
+func (r *Repository) MerchantSites(merchantID string) ([]model.MerchantSite, error) {
+	var sites []model.MerchantSite
+	if err := r.db.Where("merchant_id = ?", merchantID).Order("created_at ASC").Find(&sites).Error; err != nil {
+		return nil, err
+	}
+	return sites, nil
+}
+
+// CreateMerchantSite 登记站点域名（唯一冲突返回 ErrMerchantSiteDomainTaken）。
+func (r *Repository) CreateMerchantSite(site *model.MerchantSite) error {
+	err := r.db.Create(site).Error
+	if err != nil && isUniqueViolation(err) {
+		return ErrMerchantSiteDomainTaken
+	}
+	return err
+}
+
+// UpdateMerchantSiteStatus 站点状态流转（pending/verified/disabled）。
+func (r *Repository) UpdateMerchantSiteStatus(id string, status model.MerchantSiteStatus) error {
+	updates := map[string]any{"status": status, "updated_at": time.Now()}
+	if status == model.MerchantSiteVerified {
+		now := time.Now()
+		updates["verified_at"] = &now
+	}
+	result := r.db.Model(&model.MerchantSite{}).Where("id = ?", id).Updates(updates)
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected == 0 {
+		return ErrMerchantSiteNotFound
+	}
+	return nil
+}
+
+// MerchantMember 单条成员记录（商户+用户唯一）。
+func (r *Repository) MerchantMember(merchantID string, userID string) (*model.MerchantMember, error) {
+	var member model.MerchantMember
+	if err := r.db.First(&member, "merchant_id = ? AND user_id = ?", merchantID, userID).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, ErrMerchantMemberNotFound
+		}
+		return nil, err
+	}
+	return &member, nil
+}
+
+// MerchantMembers 商户成员列表（含用户基本信息联查）。
+func (r *Repository) MerchantMembers(merchantID string) ([]model.MerchantMember, error) {
+	var members []model.MerchantMember
+	if err := r.db.Where("merchant_id = ?", merchantID).Order("created_at ASC").Find(&members).Error; err != nil {
+		return nil, err
+	}
+	return members, nil
+}
+
+// UpsertMerchantMember 添加或恢复成员（幂等：已存在则更新角色/状态）。
+func (r *Repository) UpsertMerchantMember(member *model.MerchantMember) error {
+	var existing model.MerchantMember
+	err := r.db.First(&existing, "merchant_id = ? AND user_id = ?", member.MerchantID, member.UserID).Error
+	if err == nil {
+		return r.db.Model(&model.MerchantMember{}).Where("id = ?", existing.ID).
+			Updates(map[string]any{"role": member.Role, "status": member.Status, "updated_at": time.Now()}).Error
+	}
+	if !errors.Is(err, gorm.ErrRecordNotFound) {
+		return err
+	}
+	return r.db.Create(member).Error
+}
+
+// MerchantCustomers 归属某商户的客户分页（联 users 表取展示字段）。
+func (r *Repository) MerchantCustomers(merchantID string, page int, limit int) ([]model.UserMerchantAssignment, int64, error) {
+	if page < 1 {
+		page = 1
+	}
+	if limit < 1 || limit > 200 {
+		limit = 50
+	}
+	var total int64
+	if err := r.db.Model(&model.UserMerchantAssignment{}).Where("merchant_id = ?", merchantID).Count(&total).Error; err != nil {
+		return nil, 0, err
+	}
+	var items []model.UserMerchantAssignment
+	if err := r.db.Where("merchant_id = ?", merchantID).
+		Order("assigned_at DESC").
+		Offset((page - 1) * limit).Limit(limit).
+		Find(&items).Error; err != nil {
+		return nil, 0, err
+	}
+	return items, total, nil
+}
 
 // UserMerchantAssignment 返回客户当前归属；无归属记录返回 gorm.ErrRecordNotFound。
 func (r *Repository) UserMerchantAssignment(userID string) (*model.UserMerchantAssignment, error) {
