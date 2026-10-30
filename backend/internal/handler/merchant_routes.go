@@ -1,0 +1,36 @@
+package handler
+
+import (
+	"errors"
+	"net/http"
+
+	"yingce/backend/internal/service"
+
+	"github.com/gin-gonic/gin"
+)
+
+// 商户侧路由（M2 整改 B2）：商户后台接口前缀 /api/merchant。
+// 全部经过 MerchantSiteMiddleware（Host 识别）+ RequireMerchantAdmin（成员权限）。
+func RegisterMerchantRoutes(r *gin.RouterGroup, svc *service.Service) {
+	g := r.Group("/merchant")
+	g.Use(MerchantSiteMiddleware(svc))
+
+	g.GET("/self", func(c *gin.Context) {
+		user, err := currentUser(c, svc)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		merchant := MerchantFromContext(c)
+		if merchant == nil {
+			fail(c, http.StatusInternalServerError, errors.New("商户上下文缺失"))
+			return
+		}
+		result, err := svc.MerchantSelf(user, merchant.ID)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		ok(c, result)
+	})
+}
