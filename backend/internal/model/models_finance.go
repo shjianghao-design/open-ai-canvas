@@ -70,6 +70,21 @@ type BillingOrder struct {
 	VideoFormulaTokens int64         `json:"videoFormulaTokens" gorm:"not null;default:0"`
 	UsageSource        string        `json:"usageSource,omitempty" gorm:"size:32;not null;default:''"`
 	UsageAvailable     bool          `json:"usageAvailable"`
+	// M3 商户报价快照：预占时固化，报价/VIP 修改只影响新订单，不改已快照订单。
+	// OwnerMerchantID = 客户归属商户（D1：计价与未来计佣都按归属商户）；
+	// AccessMerchantID = 下单时访问站点解析出的商户（M4 计佣对账用）；
+	// 两者都为空表示多商户功能启用前的历史订单，不参与商户结算。
+	OwnerMerchantID           string `json:"ownerMerchantId,omitempty" gorm:"index;size:36"`
+	AccessMerchantID          string `json:"accessMerchantId,omitempty" gorm:"size:36"`
+	AccessSiteID              string `json:"accessSiteId,omitempty" gorm:"size:36"`
+	MerchantSupplyPriceMicrocredits int64 `json:"merchantSupplyPriceMicrocredits"` // 供货价快照
+	MerchantSalePriceMicrocredits   int64 `json:"merchantSalePriceMicrocredits"`   // 标准售价快照（VIP 折扣前）
+	MerchantVIPBps             int64  `json:"merchantVipBps"`                  // VIP 折扣率快照（10000=无折扣）
+	// D2 归因：扣款顺序先赠送后现金；佣金只按现金部分（M4 结算用）。
+	// 预占时无法预知赠送/现金拆分（结算才知道实际扣费），结算时回填两个字段；
+	// BonusCreditsUsedMicrocredits + CashCreditsUsedMicrocredits = ActualAmountMicrocredits。
+	BonusCreditsUsedMicrocredits int64 `json:"bonusCreditsUsedMicrocredits"`
+	CashCreditsUsedMicrocredits  int64 `json:"cashCreditsUsedMicrocredits"`
 	Status             BillingStatus `json:"status" gorm:"index;size:24"`
 	ProviderRequestID  string        `json:"providerRequestId,omitempty" gorm:"index;size:160"`
 	Error              string        `json:"error,omitempty" gorm:"size:1000"`

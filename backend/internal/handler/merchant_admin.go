@@ -201,4 +201,64 @@ func RegisterMerchantAdminRoutes(r *gin.RouterGroup, svc *service.Service) {
 		}
 		ok(c, gin.H{"items": items, "total": total})
 	})
+
+	// M3：商品授权与报价管理（平台管理员）。
+	g.POST("/products/grants", func(c *gin.Context) {
+		user, err := currentUser(c, svc)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		var req struct {
+			MerchantID     string `json:"merchantId"`
+			ChannelModelID string `json:"channelModelId"`
+			Status         string `json:"status"`
+			Note           string `json:"note"`
+		}
+		if err := c.ShouldBindJSON(&req); err != nil {
+			fail(c, http.StatusBadRequest, err)
+			return
+		}
+		grant, err := svc.AdminGrantProduct(user, req.MerchantID, req.ChannelModelID, req.Status, req.Note)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		ok(c, grant)
+	})
+
+	g.GET("/:id/products/offers", func(c *gin.Context) {
+		user, err := currentUser(c, svc)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		offers, err := svc.AdminMerchantOffers(user, c.Param("id"))
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		ok(c, offers)
+	})
+
+	g.POST("/products/supply-price", func(c *gin.Context) {
+		user, err := currentUser(c, svc)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		var req struct {
+			ChannelModelID          string `json:"channelModelId"`
+			SupplyPriceMicrocredits int64  `json:"supplyPriceMicrocredits"`
+		}
+		if err := c.ShouldBindJSON(&req); err != nil {
+			fail(c, http.StatusBadRequest, err)
+			return
+		}
+		if err := svc.AdminSetSupplyPrice(user, req.ChannelModelID, req.SupplyPriceMicrocredits); err != nil {
+			failService(c, err)
+			return
+		}
+		ok(c, gin.H{"channelModelId": req.ChannelModelID, "supplyPriceMicrocredits": req.SupplyPriceMicrocredits})
+	})
 }

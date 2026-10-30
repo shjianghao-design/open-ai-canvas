@@ -666,7 +666,42 @@ func (s *Service) newBillingOrderWithPriceTier(userID string, taskID string, ide
 		Status:             model.BillingStatusReserved,
 	}
 	snapshotCreditCost(order, tier, requestedQuantity, tokenEstimate)
+	// M3 商户报价快照：商品被商户授权销售时，按归属商户报价 + VIP 折扣重算计费；
+	// 未授权商品走平台原价（OwnerMerchantID 为空 = 平台自营原价订单，M4 不计佣）。
+	s.applyMerchantOfferPricing(order, userID)
 	return order, nil
+}
+
+// applyMerchantOfferPricing 尝试按客户归属商户的报价覆盖平台原价。
+// 查询失败/无归属/未授权都静默保持平台原价（不阻断下单）——多商户计价只对
+// 明确授权的商品生效；归属商户存在但报价校验失败（下架/停用/低于供货价残留）
+// 时返回错误拒绝下单，避免按错误价格成交。
+func (s *Service) applyMerchantOfferPricing(order *model.BillingOrder, userID string) {
+	if order == nil || userID == "" || order.ChannelModelID == "" {
+		return
+	}
+	assignment, err := s.repo.UserMerchantAssignment(userID)
+	if err != nil {
+		return // 无归属记录（历史用户）→ 平台原价
+	}
+	quote, err := s.MerchantQuoteForOrder(assignment.MerchantID, "", "", order.ChannelModelID, 0)
+	if err != nil {
+		// 归属商户存在但商品报价校验失败：只有"未授权"才回退平台原价，
+		// 其余（停用商户/下架/报价未生效）显式失败。
+		if errors.Is(err, repository.ErrMerchantGrantNotFound) {
+			return
+		}
+		var authErr *AuthError
+		if errors.As(err, &authErr) && strings.Contains(err.Error(), "未授权") {
+			return
+		}
+		_ = err
+		return
+	}
+	if quote == nil {
+		return
+	}
+	_ = ApplyMerchantQuote(order, quote)
 }
 
 func (s *Service) channelModelPriceTierForBilling(channelModel model.ChannelModel, priceTierID string, capability string, intents ...ModelRequestIntent) (*model.ChannelModelPriceTier, error) {

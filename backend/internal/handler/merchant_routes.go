@@ -33,4 +33,48 @@ func RegisterMerchantRoutes(r *gin.RouterGroup, svc *service.Service) {
 		}
 		ok(c, result)
 	})
+
+	// M3：商户对授权商品配置标准售价（owner/manager）。
+	g.POST("/offers", func(c *gin.Context) {
+		user, err := currentUser(c, svc)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		merchant := MerchantFromContext(c)
+		if merchant == nil {
+			fail(c, http.StatusInternalServerError, errors.New("商户上下文缺失"))
+			return
+		}
+		var req service.MerchantOfferInput
+		if err := c.ShouldBindJSON(&req); err != nil {
+			fail(c, http.StatusBadRequest, err)
+			return
+		}
+		offer, err := svc.MerchantSetOffer(user, merchant.ID, req)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		ok(c, offer)
+	})
+
+	g.GET("/offers", func(c *gin.Context) {
+		user, err := currentUser(c, svc)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		merchant := MerchantFromContext(c)
+		if merchant == nil {
+			fail(c, http.StatusInternalServerError, errors.New("商户上下文缺失"))
+			return
+		}
+		offers, err := svc.MerchantOffersSelf(user, merchant.ID)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		ok(c, offers)
+	})
 }

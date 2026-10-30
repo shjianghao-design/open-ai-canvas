@@ -295,6 +295,7 @@ type (
 	RuntimeRequestPolicy                   = app.RuntimeRequestPolicy
 	RuntimeResourcePolicy                  = app.RuntimeResourcePolicy
 	RuntimeTaskPolicy                      = app.RuntimeTaskPolicy
+	MerchantOfferInput                     = app.MerchantOfferInput
 	Service                                = app.Service
 	ShotRevisionInput                      = app.ShotRevisionInput
 	SkillCategory                          = app.SkillCategory
