@@ -28,6 +28,8 @@ type Merchant struct {
 	// M4：佣金费率（万分比，500=5%），平台管理员按商户配置；0 = 不计佣。
 	// 语义：佣金 = 客户实际支付现金部分 × CommissionBps ÷ 10000（B 方案：售价比例）。
 	CommissionBps int64         `json:"commissionBps" gorm:"not null;default:0"`
+	// 代理商体系：true = 由代理商申请审核通过创建；平台自营与手工创建的入驻商户为 false。
+	IsAgent     bool            `json:"isAgent" gorm:"not null;default:false;index"`
 	CreatedAt   time.Time       `json:"createdAt"`
 	UpdatedAt   time.Time       `json:"updatedAt"`
 }
@@ -47,10 +49,14 @@ const (
 )
 
 // 商户站点域名。Unknown/停用域名拒绝业务访问（M2 执行，M1 先建数据基础）。
+//
+// 域名全局唯一：一个域名只能属于一个商户。原先的 (merchant_id, domain) 复合唯一
+// 允许多个商户登记同一域名，而 MerchantSiteByDomain 用 First 取第一条，
+// 命中哪条取决于物理顺序，子域名体系下会导致归属随机。v67 迁移已收敛历史重复数据。
 type MerchantSite struct {
 	ID          string          `json:"id" gorm:"primaryKey;size:36"`
-	MerchantID  string          `json:"merchantId" gorm:"size:36;uniqueIndex:idx_merchant_site_domain,priority:1"`
-	Domain      string          `json:"domain" gorm:"size:200;uniqueIndex:idx_merchant_site_domain,priority:2"` // 小写、去端口
+	MerchantID  string          `json:"merchantId" gorm:"size:36;index"`
+	Domain      string          `json:"domain" gorm:"size:200;uniqueIndex:idx_merchant_site_domain_global"` // 小写、去端口
 	Status      MerchantSiteStatus `json:"status" gorm:"size:16;index"`
 	VerifiedAt  *time.Time      `json:"verifiedAt,omitempty"`
 	BrandJSON   string          `json:"-" gorm:"type:text"` // 品牌配置（名称/logo/主题），按站点覆盖
@@ -93,12 +99,16 @@ const (
 
 // VIP 规则版本。费率万分比整数存储；具体档位值由平台手工配置，不预填。
 // 修改只影响生效时间后的新订单，不改历史账（快照在消费订单上）。
+//
+// 语义提醒：本表的 CommissionBps 实际是「相对商户标准售价的折扣率」，
+// 9000 = 九折、8500 = 八五折，与 Merchant.CommissionBps（平台抽成）同名不同义。
+// 历史字段名遗留，改动成本高，勿混用。
 type MerchantVIPRule struct {
 	ID            string    `json:"id" gorm:"primaryKey;size:36"`
 	MerchantID    string    `json:"merchantId" gorm:"index;size:36"`
 	Version       int64     `json:"version"`
-	Level         int       `json:"level"` // 1/2/3；档位含义由平台配置
-	CommissionBps int64     `json:"commissionBps"` // 佣金费率，万分比（500 = 5%）；未配置=0 表示该档未定义
+	Level         int       `json:"level"` // 1/2/3/4；档位含义由平台配置，4 = 代理商八五折档
+	CommissionBps int64     `json:"commissionBps"` // 折扣率，万分比（8500 = 八五折）；0 表示该档未定义
 	EffectiveFrom time.Time `json:"effectiveFrom"`
 	CreatedBy     string    `json:"createdBy" gorm:"size:36;index"`
 	CreatedAt     time.Time `json:"createdAt"`

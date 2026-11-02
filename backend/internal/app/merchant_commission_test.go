@@ -182,10 +182,13 @@ func TestSettleGeneratesCommission(t *testing.T) {
 	if ledger.CashCreditsUsedMicrocredits != 5_000_000 || ledger.BonusCreditsUsedMicrocredits != 0 {
 		t.Fatalf("d2 split wrong: cash=%d bonus=%d", ledger.CashCreditsUsedMicrocredits, ledger.BonusCreditsUsedMicrocredits)
 	}
-	// 净收益 = 售价(100 元) − 供货(80 元) − 佣金(0.4 元) = 19.6 元。
-	// 注意：种子订单 actual=5 元（按用量计费），售价/供货是报价快照，两者刻度独立。
-	if ledger.PlatformNetMicrocredits != 100_000_000-80_000_000-400_000 {
-		t.Fatalf("net income = %d, want 19600000", ledger.PlatformNetMicrocredits)
+	// 净收益（实付口径）= 实付现金(5 元) − 供货(80 元) − 佣金(0.4 元) = −75.4 元。
+	// 实付低于供货价时净收益为负，如实记录不抹平（D4）。
+	// 注意：种子订单 actual=5 元（按用量计费），售价/供货是报价快照，两者刻度独立；
+	// 实付口径下售价不参与净收益计算。
+	wantNet := int64(5_000_000) - 80_000_000 - 400_000
+	if ledger.PlatformNetMicrocredits != wantNet {
+		t.Fatalf("net income = %d, want %d", ledger.PlatformNetMicrocredits, wantNet)
 	}
 }
 

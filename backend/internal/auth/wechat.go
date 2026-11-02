@@ -340,7 +340,7 @@ type WeChatQRCode struct {
 	Next       string `json:"next"`
 }
 
-func (s *Service) BeginWeChatLogin(ctx context.Context, nextPath string, acceptedTerms bool) (*WeChatQRCode, error) {
+func (s *Service) BeginWeChatLogin(ctx context.Context, nextPath string, acceptedTerms bool, sourceSiteID string) (*WeChatQRCode, error) {
 	count, err := s.repo.UserCount()
 	if err != nil {
 		return nil, err
@@ -392,7 +392,8 @@ func (s *Service) BeginWeChatLogin(ctx context.Context, nextPath string, accepte
 	record := &model.OAuthState{
 		ID: kernel.NewID(), Provider: wechatProvider, StateHash: HashToken(scene),
 		NextPath: safeOAuthNext(nextPath), AcceptedTerms: acceptedTerms,
-		ExpiresAt: time.Now().Add(time.Duration(expiresIn) * time.Second),
+		SourceSiteID: sourceSiteID,
+		ExpiresAt:    time.Now().Add(time.Duration(expiresIn) * time.Second),
 	}
 	if err := s.repo.CreateOAuthState(record); err != nil {
 		return nil, err

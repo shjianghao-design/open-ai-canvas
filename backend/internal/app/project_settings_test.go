@@ -26,6 +26,8 @@ func newProjectSettingsTestService(t *testing.T) (*Service, *gorm.DB) {
 		&model.CreationRun{}, &model.CreationSubmission{},
 		&model.CloudAgentResourceLease{}, &model.Tool{}, &model.WorkbenchTool{},
 		&model.Announcement{}, &model.AnnouncementImageDraft{},
+		// 资源引用快照会查询工作流草稿/发布封面，夹具需建表否则报 no such table。
+		&model.CanvasWorkflowTemplate{}, &model.CanvasWorkflowVersion{}, &model.CanvasWorkflowCoverDraft{},
 	); err != nil {
 		t.Fatal(err)
 	}

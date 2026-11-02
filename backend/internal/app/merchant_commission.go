@@ -12,10 +12,15 @@ import (
 
 // M4：佣金计算核心（纯函数，可独立测试）。
 //
-// 口径（用户 2026-10-30 拍板）：
+// 口径（用户 2026-10-30 拍板，2026-11-02 修订净收益公式）：
 // - 佣金 = 现金部分 × 商户费率 ÷ 10000，向下取整，尾差归平台；
 // - 赠送积分部分不计佣（D2）；
-// - 平台净收益 = 售价 − 供货价 − 佣金，售价=供货价时为负（= −佣金），如实记录不抹平（D4）；
+// - 平台净收益 = 实付现金 − 供货价 − 佣金（实付口径）。
+//
+// 为什么用实付而不是售价：VIP 折扣与代理商八五折都会让用户实付低于标准售价，
+// 用售价算净收益会把平台没收到的那部分折扣当成收入，账面虚高。实付口径下
+// 「用户少付 → 平台净收益同步减少」，与资金流水一致。
+// 负值如实记录不抹平（D4）：售价=供货价时净收益 = −佣金。
 // - 费率未配置（0）= 不计佣。
 
 // CommissionInput 佣金计算输入（全部来自 BillingOrder 快照与商户配置）。
@@ -50,8 +55,8 @@ func ComputeCommission(in CommissionInput) (*CommissionResult, error) {
 		// 向下取整，尾差归平台。
 		commission = cashUsed * in.CommissionBps / 10_000
 	}
-	// 平台净收益 = 售价 − 供货价 − 佣金（可负，如实记录）。
-	net := in.SalePriceMicrocredits - in.SupplyPriceMicrocredits - commission
+	// 平台净收益 = 实付现金 − 供货价 − 佣金（实付口径，可负，如实记录）。
+	net := cashUsed - in.SupplyPriceMicrocredits - commission
 	return &CommissionResult{
 		BonusUsedMicrocredits:   bonusUsed,
 		CashUsedMicrocredits:    cashUsed,

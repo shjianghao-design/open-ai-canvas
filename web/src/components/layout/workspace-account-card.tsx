@@ -1,6 +1,8 @@
 import { Button } from "antd";
-import { ArrowUpRight, Coins, LogOut, RefreshCw, Settings, ShieldCheck } from "lucide-react";
+import { ArrowUpRight, Coins, Handshake, LogOut, RefreshCw, Settings, ShieldCheck, Store } from "lucide-react";
 import { Link } from "react-router";
+import { useCurrentSite } from "@/hooks/use-current-site";
+import { useMerchantAccess } from "@/hooks/use-merchant-access";
 import { useWalletBalance } from "@/hooks/use-wallet-balance";
 import { useWorkspaceLogout } from "@/hooks/use-workspace-logout";
 import { useUserStore } from "@/stores/use-user-store";
@@ -13,6 +15,11 @@ export function WorkspaceAccountCard({ onWallet, onNavigate }: { onWallet: () =>
     const creditsEnabled = useUserStore((state) => state.features.creditsEnabled);
     const { availableMicrocredits, refreshing, refresh } = useWalletBalance(user?.id, creditsEnabled);
     const { handleLogout, loggingOut } = useWorkspaceLogout();
+    // M5：当前域名属于某商户且调用者有管理权限时才显示商户后台入口。
+    const merchantAccess = useMerchantAccess();
+    // 代理商加盟入口：只在平台主域显示。代理自己的子域名上不该再出现「申请代理」。
+    const { site: currentSite } = useCurrentSite();
+    const canApplyAgent = currentSite?.isPlatformSelf === true && !merchantAccess;
     if (!user) return null;
     return <section className="workspace-account-card" aria-label="我的账户">
         <header className="workspace-account-card-identity">
@@ -26,6 +33,8 @@ export function WorkspaceAccountCard({ onWallet, onNavigate }: { onWallet: () =>
         </div> : null}
         <nav className="workspace-account-card-actions" aria-label="账户操作">
             <Link to="/settings?section=profile" onClick={onNavigate}><Settings /><span>账户与设置</span><ArrowUpRight /></Link>
+            {merchantAccess ? <Link to="/merchant" onClick={onNavigate}><Store /><span>商户后台</span><ArrowUpRight /></Link> : null}
+            {canApplyAgent ? <Link to="/agent" onClick={onNavigate}><Handshake /><span>申请成为代理</span><ArrowUpRight /></Link> : null}
             {user.role === "admin" ? <Link to="/admin" onClick={onNavigate}><ShieldCheck /><span>管理员后台</span><ArrowUpRight /></Link> : null}
             <Button danger type="text" icon={<LogOut />} loading={loggingOut} onClick={() => void handleLogout()}>退出登录</Button>
         </nav>

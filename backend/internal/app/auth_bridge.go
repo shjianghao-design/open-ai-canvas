@@ -218,6 +218,15 @@ func (s *Service) SendRegistrationEmailCode(rawEmail string) error {
 	return s.authDomain().SendRegistrationEmailCode(rawEmail)
 }
 
+// AgentApprovedEmailBodyForApp / AgentRejectedEmailBodyForApp 代理审核通知邮件正文。
+func AgentApprovedEmailBodyForApp(brandName string, applicantName string, domain string, vipBps int64) string {
+	return auth.AgentApprovedEmailBody(brandName, applicantName, domain, vipBps)
+}
+
+func AgentRejectedEmailBodyForApp(brandName string, applicantName string, reason string) string {
+	return auth.AgentRejectedEmailBody(brandName, applicantName, reason)
+}
+
 func (s *Service) VerifyRegistrationEmailCode(email string, rawCode string) (*model.EmailVerificationCode, error) {
 	return s.authDomain().VerifyRegistrationEmailCode(email, rawCode)
 }
@@ -234,8 +243,8 @@ func (s *Service) LinuxDOEnabled() bool {
 	return s.authDomain().LinuxDOEnabled()
 }
 
-func (s *Service) BeginLinuxDOLogin(nextPath string, acceptedTerms bool) (string, error) {
-	return s.authDomain().BeginLinuxDOLogin(nextPath, acceptedTerms)
+func (s *Service) BeginLinuxDOLogin(nextPath string, acceptedTerms bool, sourceSiteID string) (string, error) {
+	return s.authDomain().BeginLinuxDOLogin(nextPath, acceptedTerms, sourceSiteID)
 }
 
 func (s *Service) CompleteLinuxDOLogin(stateValue string, code string, cookieValue string, contexts ...LoginContext) (*LinuxDOCallbackResult, error) {
@@ -254,8 +263,8 @@ func (s *Service) WeChatEnabled() bool {
 	return s.authDomain().WeChatEnabled()
 }
 
-func (s *Service) BeginWeChatLogin(ctx context.Context, nextPath string, acceptedTerms bool) (*WeChatQRCode, error) {
-	return s.authDomain().BeginWeChatLogin(ctx, nextPath, acceptedTerms)
+func (s *Service) BeginWeChatLogin(ctx context.Context, nextPath string, acceptedTerms bool, sourceSiteID string) (*WeChatQRCode, error) {
+	return s.authDomain().BeginWeChatLogin(ctx, nextPath, acceptedTerms, sourceSiteID)
 }
 
 func (s *Service) WeChatLoginStatus(ctx context.Context, loginToken string, contexts ...LoginContext) (*WeChatLoginStatus, error) {
@@ -282,8 +291,8 @@ func (s *Service) GoogleEnabled() bool {
 	return s.authDomain().GoogleEnabled()
 }
 
-func (s *Service) BeginGoogleLogin(nextPath string, acceptedTerms bool) (string, error) {
-	return s.authDomain().BeginGoogleLogin(nextPath, acceptedTerms)
+func (s *Service) BeginGoogleLogin(nextPath string, acceptedTerms bool, sourceSiteID string) (string, error) {
+	return s.authDomain().BeginGoogleLogin(nextPath, acceptedTerms, sourceSiteID)
 }
 
 func (s *Service) CompleteGoogleLogin(ctx context.Context, stateValue, code string, contexts ...LoginContext) (*GoogleCallbackResult, error) {

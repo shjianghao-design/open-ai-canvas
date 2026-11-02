@@ -253,7 +253,7 @@ func (s *Service) Register(req RegisterRequest) (*AuthSessionResult, error) {
 	if err := s.host.EnsureSignupBonus(user.ID); err != nil {
 		return nil, err
 	}
-	if err := s.host.EnsureMerchantAssignment(user.ID, ""); err != nil {
+	if err := s.host.EnsureMerchantAssignment(user.ID, req.LoginContext.SourceSiteID); err != nil {
 		return nil, err
 	}
 	event := NewLoginLog("password", "registration", req.LoginContext)
@@ -309,7 +309,7 @@ func (s *Service) Login(req LoginRequest) (result *AuthSessionResult, err error)
 	if err := s.host.EnsureSignupBonus(user.ID); err != nil {
 		return nil, err
 	}
-	if err := s.host.EnsureMerchantAssignment(user.ID, ""); err != nil {
+	if err := s.host.EnsureMerchantAssignment(user.ID, req.LoginContext.SourceSiteID); err != nil {
 		return nil, err
 	}
 	return s.createAuthSession(user, event)

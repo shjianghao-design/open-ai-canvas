@@ -13,6 +13,9 @@ const AdminPage = lazy(() => import("@/pages/admin"));
 const AnalyticsPage = lazy(() => import("@/pages/admin/admin-route-pages").then((module) => ({ default: module.AnalyticsPage })));
 const AnnouncementsPage = lazy(() => import("@/pages/admin/admin-route-pages").then((module) => ({ default: module.AnnouncementsPage })));
 const AdminMerchantsPage = lazy(() => import("@/pages/admin/admin-merchants-page").then((module) => ({ default: module.AdminMerchantsPage })));
+const MerchantDashboardPage = lazy(() => import("@/pages/merchant/merchant-dashboard-page").then((module) => ({ default: module.MerchantDashboardPage })));
+const AgentApplyPage = lazy(() => import("@/pages/agent/agent-apply-page").then((module) => ({ default: module.AgentApplyPage })));
+const AdminMerchantApplicationsPage = lazy(() => import("@/pages/admin/admin-merchant-applications-page").then((module) => ({ default: module.AdminMerchantApplicationsPage })));
 const BannerAnnouncementsPage = lazy(() => import("@/pages/admin/admin-route-pages").then((module) => ({ default: module.BannerAnnouncementsPage })));
 const StorageResourcesPage = lazy(() => import("@/pages/admin/admin-route-pages").then((module) => ({ default: module.StorageResourcesPage })));
 const CreditOperationsPage = lazy(() => import("@/pages/admin/admin-route-pages").then((module) => ({ default: module.CreditOperationsPage })));
@@ -36,6 +39,7 @@ const ArkPrivateAssetsSettingsPage = lazy(() => import("@/pages/admin/settings/a
 const ResponseInterceptionSettingsPage = lazy(() => import("@/pages/admin/settings/response-interception-settings-page"));
 const ThirdPartySettingsPage = lazy(() => import("@/pages/admin/settings/libtv-settings-page"));
 const WorkbenchToolsPage = lazy(() => import("@/pages/admin/workbench-tools/workbench-tools-page"));
+const AdminWorkflowsPage = lazy(() => import("@/pages/admin/workflows/workflows-page"));
 const SystemUpdatePage = lazy(() => import("@/pages/admin/settings/system-update-page"));
 const SystemPerformancePage = lazy(() => import("@/pages/admin/settings/system-performance-page"));
 const StoryboardPromptsPage = lazy(() => import("@/pages/admin/storyboard-prompts/storyboard-prompts-page"));
@@ -47,6 +51,8 @@ const ForgotPasswordPage = lazy(() => import("@/pages/auth/forgot-password"));
 const CanvasPage = lazy(loadCanvasPage);
 const CanvasProjectPage = lazy(loadCanvasProjectPage);
 const SharedCanvasPage = lazy(() => import("@/pages/canvas/shared"));
+const CanvasWorkflowsPage = lazy(() => import("@/pages/workflows"));
+const CanvasWorkflowDetailPage = lazy(() => import("@/pages/workflows/detail"));
 const CreatePage = lazy(loadCreatePage);
 const ImageWorkbenchPage = lazy(() => import("@/pages/workbench/image-workbench-route"));
 const VideoWorkbenchPage = lazy(() => import("@/pages/workbench/video-workbench-page"));
@@ -167,6 +173,10 @@ export const router = createBrowserRouter([
                 element: <RequireAuth>{null}</RequireAuth>,
             },
             { path: "/settings", element: <RequireAuth>{deferred(<SettingsPage />)}</RequireAuth> },
+            // M5：商户后台（商户身份由域名解析，非商户域名下页面显示提示）
+            { path: "/merchant", element: <RequireAuth>{deferred(<MerchantDashboardPage />)}</RequireAuth> },
+            // 代理商加盟：申请 / 审核中 / 已是代理三态同页
+            { path: "/agent", element: <RequireAuth>{deferred(<AgentApplyPage />)}</RequireAuth> },
             { path: "/test-voice-recording", element: <RequireAuth>{deferred(<TestVoiceRecording />)}</RequireAuth> },
             {
                 path: "/projects",
@@ -208,6 +218,8 @@ export const router = createBrowserRouter([
                     </RequireAuth>
                 ),
             },
+            { path: "/workflows", element: <RequireAuth>{deferred(<CanvasWorkflowsPage />)}</RequireAuth> },
+            { path: "/workflows/:slug", element: <RequireAuth>{deferred(<CanvasWorkflowDetailPage />)}</RequireAuth> },
             { path: "/canvas", element: <RequireAuth>{deferred(<CanvasPage />)}</RequireAuth> },
             {
                 path: "/canvas/:id",
@@ -235,6 +247,7 @@ export const router = createBrowserRouter([
                     },
                     { path: "plugins", element: <AdminPluginsPage /> },
                     { path: "workbench-tools", element: <WorkbenchToolsPage /> },
+                    { path: "workflows", element: <AdminWorkflowsPage /> },
                     { path: "skill-curation", element: <SkillCurationPage /> },
                     { path: "payments", element: <AdminPaymentsPage /> },
                     { path: "prompt-templates", element: <StoryboardPromptsPage /> },
@@ -244,6 +257,7 @@ export const router = createBrowserRouter([
                     { path: "agent-lessons", element: <AgentLessonsPage /> },
                     { path: "resources", element: <StorageResourcesPage /> },
                     { path: "merchants", element: <AdminMerchantsPage /> },
+                    { path: "merchant-applications", element: <AdminMerchantApplicationsPage /> },
                     { path: "credit-operations", element: <CreditOperationsPage /> },
                     { path: "redemption-codes", element: <RedemptionCodesPage /> },
                     { path: "logs", element: <LogsPage /> },

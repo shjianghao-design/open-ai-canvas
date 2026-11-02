@@ -54,6 +54,10 @@ type OAuthState struct {
 	CodeVerifier    string     `json:"-" gorm:"size:160"`
 	NextPath        string     `json:"nextPath"`
 	AcceptedTerms   bool       `json:"acceptedTerms" gorm:"not null;default:false"`
+	// 代理商体系：发起 OAuth 时命中的商户站点。回调建号时据此把新用户
+	// 归属到该站点所属商户（而不是无条件 platform-self）。
+	// 为空表示从平台主域发起，按原逻辑归属平台自营。
+	SourceSiteID string `json:"sourceSiteId,omitempty" gorm:"size:36;index"`
 	ExpiresAt       time.Time  `json:"expiresAt" gorm:"index"`
 	UsedAt          *time.Time `json:"usedAt" gorm:"index"`
 	CreatedAt       time.Time  `json:"createdAt"`

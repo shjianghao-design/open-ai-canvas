@@ -19,7 +19,19 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
+// serviceContextKey 把 service 注入请求上下文，供 Cookie 作用域等底层工具函数取用。
+const serviceContextKey = "canvas.service"
+
 func RegisterAuthRoutes(r *gin.RouterGroup, svc *service.Service) {
+	r.Use(func(c *gin.Context) {
+		c.Set(serviceContextKey, svc)
+		c.Next()
+	})
+	// 注册与 OAuth 发起必须识别来源站点：新用户要归属到发起注册的子域名所属商户，
+	// 否则代理拉来的客户全算平台自营。只在真正需要归属判定的 4 条路由上挂
+	// MerchantSiteMiddleware —— 该中间件每次要查一次站点 + 一次商户，而 settings、
+	// 验证码、登出等请求不需要归属判定，全组挂载是纯浪费。
+	siteAware := MerchantSiteMiddleware(svc)
 	registerChannelOrderRoutes(r, svc)
 	registerNotificationRoutes(r, svc)
 	registerAuthProfileRoutes(r, svc)
@@ -31,7 +43,7 @@ func RegisterAuthRoutes(r *gin.RouterGroup, svc *service.Service) {
 		}
 		ok(c, settings)
 	})
-	r.POST("/auth/register", func(c *gin.Context) {
+	r.POST("/auth/register", siteAware, func(c *gin.Context) {
 		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 64<<10)
 		var req service.RegisterRequest
 		if err := c.ShouldBindJSON(&req); err != nil {
@@ -144,12 +156,12 @@ func RegisterAuthRoutes(r *gin.RouterGroup, svc *service.Service) {
 		setSessionCookie(c, result.Session, result.MaxAgeSecs)
 		ok(c, gin.H{"user": result.User})
 	})
-	r.GET("/auth/linuxdo/start", func(c *gin.Context) {
+	r.GET("/auth/linuxdo/start", siteAware, func(c *gin.Context) {
 		if !enforceRateLimit(c, "linuxdo-start:"+c.ClientIP(), 20, 10*time.Minute) {
 			return
 		}
 		acceptedTerms := c.Query("acceptedTerms") == "true"
-		target, err := svc.BeginLinuxDOLogin(c.Query("next"), acceptedTerms)
+		target, err := svc.BeginLinuxDOLogin(c.Query("next"), acceptedTerms, requestSourceSiteID(c))
 		if err != nil {
 			failService(c, err)
 			return
@@ -158,12 +170,12 @@ func RegisterAuthRoutes(r *gin.RouterGroup, svc *service.Service) {
 	})
 	r.GET("/auth/linuxdo/callback", rejectedLoginAudit(svc, "linuxdo"), linuxDOCallbackHandler(svc))
 	// 微信服务号扫码登录：生成二维码 / 轮询确认态。
-	r.GET("/auth/wechat/qrcode", func(c *gin.Context) {
+	r.GET("/auth/wechat/qrcode", siteAware, func(c *gin.Context) {
 		if !enforceRateLimit(c, "wechat-qrcode:"+c.ClientIP(), 30, 10*time.Minute) {
 			return
 		}
 		acceptedTerms := c.Query("acceptedTerms") == "true"
-		code, err := svc.BeginWeChatLogin(c.Request.Context(), c.Query("next"), acceptedTerms)
+		code, err := svc.BeginWeChatLogin(c.Request.Context(), c.Query("next"), acceptedTerms, requestSourceSiteID(c))
 		if err != nil {
 			failService(c, err)
 			return
@@ -193,12 +205,12 @@ func RegisterAuthRoutes(r *gin.RouterGroup, svc *service.Service) {
 		ok(c, gin.H{"status": status.Status, "user": status.User, "next": status.Next})
 	})
 	// Google OAuth：标准授权码流程，与 Linux.do 同构。
-	r.GET("/auth/google/start", func(c *gin.Context) {
+	r.GET("/auth/google/start", siteAware, func(c *gin.Context) {
 		if !enforceRateLimit(c, "google-start:"+c.ClientIP(), 20, 10*time.Minute) {
 			return
 		}
 		acceptedTerms := c.Query("acceptedTerms") == "true"
-		target, err := svc.BeginGoogleLogin(c.Query("next"), acceptedTerms)
+		target, err := svc.BeginGoogleLogin(c.Query("next"), acceptedTerms, requestSourceSiteID(c))
 		if err != nil {
 			failService(c, err)
 			return
@@ -713,12 +725,44 @@ func passwordResetRateLimitSubject(value string) string {
 	return fmt.Sprintf("%x", sum[:])
 }
 
+// sessionCookieDomain 会话 Cookie 的作用域。
+//
+// 不设 Domain 时 Cookie 是 host-only：在 a.creart.vip 登录后，跳回 creart.vip
+// 就不带 Cookie，代理在自己的子域名上登录会被当成未登录，来回踢。
+// 因此命中代理子域名时把 Domain 提到父域（.creart.vip），一次登录全站通用。
+//
+// 安全边界：只在「请求 Host 是某个已登记站点域名的子域」时才放宽，
+// 且必须是父域后缀匹配（evil.creart.vip.attacker.com 不会被误判）。
+// IP / localhost / 单段主机名一律保持 host-only，避免给无效 Domain。
+func sessionCookieDomain(c *gin.Context, svc *service.Service) string {
+	host := svc.NormalizeSiteHostPublic(c.Request.Host)
+	if host == "" || isIPOrLocalhost(host) {
+		return ""
+	}
+	parts := strings.Split(host, ".")
+	if len(parts) < 3 {
+		// 两级域名（creart.vip）本身就是主域，无需放宽。
+		return ""
+	}
+	// 逐级向上找已登记的父域站点，命中则用该父域作为 Cookie Domain。
+	for i := 1; i < len(parts)-1; i++ {
+		parent := strings.Join(parts[i:], ".")
+		if site, err := svc.ResolveSiteByHost(parent); err == nil && site != nil {
+			return parent
+		}
+	}
+	// 没有登记父域站点：仍按主域放宽（代理商子域名的父域就是平台主域）。
+	parent := strings.Join(parts[len(parts)-2:], ".")
+	return parent
+}
+
 func setSessionCookie(c *gin.Context, value string, maxAge int) {
 	secure := c.Request.TLS != nil || strings.EqualFold(strings.TrimSpace(c.GetHeader("X-Forwarded-Proto")), "https")
 	http.SetCookie(c.Writer, &http.Cookie{
 		Name:     service.SessionCookieName,
 		Value:    value,
 		Path:     "/",
+		Domain:   sessionCookieDomain(c, svcFromContext(c)),
 		MaxAge:   maxAge,
 		HttpOnly: true,
 		SameSite: http.SameSiteLaxMode,
@@ -728,6 +772,18 @@ func setSessionCookie(c *gin.Context, value string, maxAge int) {
 
 func clearSessionCookie(c *gin.Context) {
 	secure := c.Request.TLS != nil || strings.EqualFold(strings.TrimSpace(c.GetHeader("X-Forwarded-Proto")), "https")
+	domain := sessionCookieDomain(c, svcFromContext(c))
+	http.SetCookie(c.Writer, &http.Cookie{
+		Name:     service.SessionCookieName,
+		Value:    "",
+		Path:     "/",
+		Domain:   domain,
+		MaxAge:   -1,
+		HttpOnly: true,
+		SameSite: http.SameSiteLaxMode,
+		Secure:   secure,
+	})
+	// 同时清掉 host-only 的历史 Cookie，避免升级后旧 Cookie 残留导致登出无效。
 	http.SetCookie(c.Writer, &http.Cookie{
 		Name:     service.SessionCookieName,
 		Value:    "",
@@ -737,4 +793,14 @@ func clearSessionCookie(c *gin.Context) {
 		SameSite: http.SameSiteLaxMode,
 		Secure:   secure,
 	})
+}
+
+// svcFromContext 取当前请求挂载的 service（RegisterAuthRoutes 已注入）。
+func svcFromContext(c *gin.Context) *service.Service {
+	if value, ok := c.Get(serviceContextKey); ok {
+		if svc, ok := value.(*service.Service); ok {
+			return svc
+		}
+	}
+	return nil
 }

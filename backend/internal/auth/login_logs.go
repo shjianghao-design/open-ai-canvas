@@ -12,6 +12,10 @@ import (
 type LoginContext struct {
 	IP        string
 	UserAgent string
+	// SourceSiteID 请求命中的商户站点（代理商子域名注册时非空）。
+	// 注册链路据此把新用户归属到该站点所属商户，而不是无条件归平台自营。
+	// 不参与登录日志，只用于归属判定。
+	SourceSiteID string
 }
 
 func loginLogText(value string, max int) string {

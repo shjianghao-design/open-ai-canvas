@@ -141,7 +141,7 @@ func (s *Service) LinuxDOEnabled() bool {
 	return err == nil && setting.Enabled
 }
 
-func (s *Service) BeginLinuxDOLogin(nextPath string, acceptedTerms bool) (string, error) {
+func (s *Service) BeginLinuxDOLogin(nextPath string, acceptedTerms bool, sourceSiteID string) (string, error) {
 	count, err := s.repo.UserCount()
 	if err != nil {
 		return "", err
@@ -156,7 +156,7 @@ func (s *Service) BeginLinuxDOLogin(nextPath string, acceptedTerms bool) (string
 	if !setting.Enabled {
 		return "", kernel.Forbidden("Linux.do 登录尚未启用")
 	}
-	return s.beginLinuxDOAuthorization(setting, &model.OAuthState{NextPath: safeOAuthNext(nextPath), AcceptedTerms: acceptedTerms})
+	return s.beginLinuxDOAuthorization(setting, &model.OAuthState{NextPath: safeOAuthNext(nextPath), AcceptedTerms: acceptedTerms, SourceSiteID: sourceSiteID})
 }
 
 func (s *Service) BeginLinuxDOReauthentication(actor *model.User, cookie string) (string, error) {
@@ -335,7 +335,7 @@ func (s *Service) CompleteLinuxDOLogin(stateValue string, code string, cookieVal
 	if err := s.host.EnsureSignupBonus(user.ID); err != nil {
 		return nil, err
 	}
-	if err := s.host.EnsureMerchantAssignment(user.ID, ""); err != nil {
+	if err := s.host.EnsureMerchantAssignment(user.ID, state.SourceSiteID); err != nil {
 		return nil, err
 	}
 	now := time.Now()

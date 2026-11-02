@@ -1,44 +1,6 @@
 import { App, ConfigProvider, Dropdown } from "antd";
 import type { MenuProps } from "antd";
-import {
-    Activity,
-    ArrowLeft,
-    BarChart3,
-    BellRing,
-    ChevronDown,
-    CloudUpload,
-    Coins,
-    CreditCard,
-    Database,
-    FileClock,
-    HardDrive,
-    Home,
-    Infinity as InfinityIcon,
-    KeyRound,
-    Layers3,
-    Mail,
-    Megaphone,
-    MessageSquareText,
-    Moon,
-    Palette,
-    Paintbrush,
-    PanelLeftClose,
-    PanelLeftOpen,
-    PlugZap,
-    RadioTower,
-    RefreshCw,
-    Rows3,
-    Sparkles,
-    Settings2,
-    ShieldAlert,
-    ShieldCheck,
-    Store,
-    Sun,
-    TicketCheck,
-    ToggleLeft,
-    WandSparkles,
-    UsersRound,
-} from "lucide-react";
+import { Activity, ArrowLeft, BarChart3, BellRing, ChevronDown, CloudUpload, Coins, CreditCard, Database, FileClock, GitBranch, Handshake, HardDrive, Home, Infinity as InfinityIcon, KeyRound, Layers3, Mail, Megaphone, MessageSquareText, Moon, Paintbrush, Palette, PanelLeftClose, PanelLeftOpen, PlugZap, RadioTower, RefreshCw, Rows3, Settings2, ShieldAlert, ShieldCheck, Sparkles, Store, Sun, TicketCheck, ToggleLeft, UsersRound, WandSparkles } from "lucide-react";
 import { Suspense, useEffect, useState, type ReactNode } from "react";
 import { Link, NavLink, Outlet, useLocation } from "react-router";
 
@@ -80,6 +42,7 @@ const adminNavigation: Array<{ label: string; items: AdminNavigationItem[] }> = 
             { path: "/admin/models", label: "前台模型", description: "展示、线路与用户价格", icon: <Layers3 className="size-4" />, requireFeature: "frontendModelsEnabled" },
             { path: "/admin/prompt-templates", label: "提示词模板", description: "平台创作策略版本", icon: <MessageSquareText className="size-4" /> },
             { path: "/admin/workbench-tools", label: "工作台工具", description: "生图/视频工具与预设", icon: <WandSparkles className="size-4" /> },
+            { path: "/admin/workflows", label: "工作流模板", description: "模板、版本、启停与导入统计", icon: <GitBranch className="size-4" /> },
             { path: "/admin/resources", label: "存储资源", description: "资源列表、容量与预览", icon: <Database className="size-4" /> },
         ],
     },
@@ -88,6 +51,7 @@ const adminNavigation: Array<{ label: string; items: AdminNavigationItem[] }> = 
         items: [
             { path: "/admin/users", label: "用户管理", description: "账号、角色与状态", icon: <UsersRound className="size-4" /> },
             { path: "/admin/merchants", label: "商户管理", description: "入驻商户、站点域名与客户归属", icon: <Store className="size-4" /> },
+            { path: "/admin/merchant-applications", label: "代理审核", description: "代理加盟申请、子域名下发与保留词", icon: <Handshake className="size-4" /> },
             { path: "/admin/login-logs", label: "用户登录日志", description: "登录、失败与主动退出", icon: <FileClock className="size-4" /> },
             { path: "/admin/announcements", label: "系统公告", description: "发布、关闭与历史公告", icon: <BellRing className="size-4" /> },
             { path: "/admin/banner-announcements", label: "常驻通知", description: "首页顶部常驻滚动通知", icon: <Megaphone className="size-4" /> },

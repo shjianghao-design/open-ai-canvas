@@ -27,6 +27,8 @@ func RegisterCanvasAPI(api *gin.RouterGroup, svc *service.Service) {
 	RegisterFinanceRoutes(api, svc)
 	RegisterMerchantAdminRoutes(api, svc)
 	RegisterMerchantRoutes(api, svc)
+	RegisterMerchantAgentRoutes(api, svc)
+	RegisterSiteRoutes(api, svc)
 	RegisterCreationRoutes(api, svc)
 	RegisterPaymentRoutes(api, svc)
 	RegisterLibTVRoutes(api, svc)
@@ -51,6 +53,8 @@ func RegisterCanvasAPI(api *gin.RouterGroup, svc *service.Service) {
 	projectAPI.Use(RequireFeature(svc, service.FeatureShortDrama))
 	RegisterProjectRoutes(projectAPI, svc)
 	RegisterCanvasShareRoutes(api, svc)
+	RegisterCanvasWorkflowRoutes(api, svc)
+	RegisterCanvasWorkflowAdminRoutes(api, svc)
 }
 
 func RegisterOpenAPIRoutes(api *gin.RouterGroup) {

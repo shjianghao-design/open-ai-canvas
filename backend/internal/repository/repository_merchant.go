@@ -255,6 +255,10 @@ func (r *Repository) UserMerchantAssignment(userID string) (*model.UserMerchantA
 
 // AssignUserToPlatformMerchant 注册链路归属：新客户默认归平台自营商户。
 // 幂等：已有归属直接返回，不覆盖（转属不由本函数处理）。
+//
+// sourceSiteID 非空时优先归属该站点所属商户（代理商子域名注册的用户必须归代理，
+// 否则代理拉来的客户全算平台自营，代理拿不到收益）。站点不存在或所属商户已停用时
+// 回退平台自营，保证注册链路不因站点数据问题中断。
 func (r *Repository) AssignUserToPlatformMerchant(tx *gorm.DB, userID string, sourceSiteID string) (*model.UserMerchantAssignment, error) {
 	db := tx
 	if db == nil {
@@ -266,11 +270,8 @@ func (r *Repository) AssignUserToPlatformMerchant(tx *gorm.DB, userID string, so
 	} else if !errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, err
 	}
-	var merchant model.Merchant
-	if err := db.First(&merchant, "slug = ?", PlatformSelfMerchantSlug).Error; err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, ErrPlatformMerchantMissing
-		}
+	merchant, err := resolveSignupMerchant(db, sourceSiteID)
+	if err != nil {
 		return nil, err
 	}
 	assignment := model.UserMerchantAssignment{
@@ -282,7 +283,71 @@ func (r *Repository) AssignUserToPlatformMerchant(tx *gorm.DB, userID string, so
 	if err := db.Create(&assignment).Error; err != nil {
 		return nil, fmt.Errorf("写入客户归属：%w", err)
 	}
+	// 归属到代理商户的新用户必须继承该代理的 VIP 档位，否则八五折不生效：
+	// 下单定价按 users.v_ip_level 去 merchant_v_ip_rules 取折扣率，
+	// v_ip_level = 0 时直接返回原价（vipBps = 10000），代理客户享受不到折扣。
+	// 与归属写入同事务，避免出现「归属成功但档位没设」的半成品状态。
+	if err := inheritAgentVIPLevel(db, userID, merchant); err != nil {
+		return nil, err
+	}
 	return &assignment, nil
+}
+
+// inheritAgentVIPLevel 让归属到代理商户的用户继承该代理的 VIP 档位。
+//
+// 只对 is_agent 商户生效；平台自营与其他普通商户不动用户档位（平台自营的
+// VIP 由运营手工指定，见 AdminSetUserVIPLevel）。
+// 幂等：用户已有更高档位时不降级，避免覆盖运营手工调整。
+func inheritAgentVIPLevel(db *gorm.DB, userID string, merchant *model.Merchant) error {
+	if merchant == nil || !merchant.IsAgent {
+		return nil
+	}
+	// 取该代理当前生效的最高档位规则（一期只有 VIP4 一档，取 Max 保证未来多档也对）。
+	var rule model.MerchantVIPRule
+	err := db.Where("merchant_id = ? AND effective_from <= ?", merchant.ID, time.Now().UTC()).
+		Order("level DESC, version DESC, effective_from DESC").First(&rule).Error
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			// 代理还没有配置折扣规则：不阻断注册，等运营配置后由后台补设档位。
+			return nil
+		}
+		return fmt.Errorf("查询代理 VIP 规则：%w", err)
+	}
+	if rule.Level <= 0 {
+		return nil
+	}
+	// 只在用户当前档位更低时提升，不覆盖更高档位。
+	if err := db.Model(&model.User{}).
+		Where("id = ? AND v_ip_level < ?", userID, rule.Level).
+		Update("v_ip_level", rule.Level).Error; err != nil {
+		return fmt.Errorf("设置代理客户 VIP 档位：%w", err)
+	}
+	return nil
+}
+
+// resolveSignupMerchant 解析注册归属商户：来源站点所属商户优先，否则平台自营。
+func resolveSignupMerchant(db *gorm.DB, sourceSiteID string) (*model.Merchant, error) {
+	if sourceSiteID != "" {
+		var site model.MerchantSite
+		if err := db.First(&site, "id = ?", sourceSiteID).Error; err == nil {
+			var merchant model.Merchant
+			if err := db.First(&merchant, "id = ?", site.MerchantID).Error; err == nil &&
+				merchant.Status == model.MerchantStatusActive {
+				return &merchant, nil
+			}
+		} else if !errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, err
+		}
+		// 站点不存在 / 商户停用：回退平台自营，不阻断注册。
+	}
+	var merchant model.Merchant
+	if err := db.First(&merchant, "slug = ?", PlatformSelfMerchantSlug).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, ErrPlatformMerchantMissing
+		}
+		return nil, err
+	}
+	return &merchant, nil
 }
 
 // ReassignUser 仅平台管理员转属：更新当前归属并写归属历史，事务内完成。

@@ -1,0 +1,7 @@
+# M5 本地演示覆盖层：仅把前端端口从 3000 改到 3100，避免与本机既有容器冲突。
+services:
+  web:
+    ports: !override
+      - "3100:3000"
+    environment:
+      CANVAS_CORS_ORIGINS: http://localhost:3100

@@ -1,7 +1,14 @@
-import { Button, Card, Form, Input, Modal, Popconfirm, Select, Space, Table, Tag, message } from "antd";
+import { Button, Card, Form, Input, Modal, Popconfirm, Select, Space, Table, Tabs, Tag, message } from "antd";
 import { useCallback, useEffect, useState } from "react";
 
 import { AdminPageFrame } from "./components/admin-shell";
+import {
+    AssignmentHistoryList,
+    MerchantAuditTab,
+    MerchantCommissionTab,
+    MerchantRateTab,
+    ReconciliationTab,
+} from "./merchant-detail-tabs";
 
 // M2 最小商户管理页：商户列表 + 新建 + 详情（域名/成员/客户/转属）。
 // 仅平台管理员可访问（后端服务层强制判定，前端不做权限假设）。
@@ -13,6 +20,7 @@ interface Merchant {
     kind: string;
     status: string;
     note?: string;
+    commissionBps?: number;
 }
 
 interface MerchantSite {
@@ -269,8 +277,18 @@ function MerchantDetailModal({ merchant, onClose }: { merchant: Merchant; onClos
         }
     };
 
+    const api = { apiGet, apiPost };
+
     return (
-        <Modal title={`商户详情：${merchant.name}（${merchant.slug}）`} open onCancel={onClose} footer={null} width={860}>
+        <Modal title={`商户详情：${merchant.name}（${merchant.slug}）`} open onCancel={onClose} footer={null} width={1000}>
+            <Tabs
+                defaultActiveKey="overview"
+                items={[
+                    {
+                        key: "overview",
+                        label: "概览",
+                        children: (
+                            <>
             <Card size="small" title="站点域名" style={{ marginBottom: 12 }}>
                 <Space.Compact style={{ width: "100%", marginBottom: 8 }}>
                     <Input value={domain} onChange={(e) => setDomain(e.target.value)} placeholder="shop.example.com" />
@@ -349,6 +367,38 @@ function MerchantDetailModal({ merchant, onClose }: { merchant: Merchant; onClos
                     ]}
                 />
             </Card>
+                            </>
+                        ),
+                    },
+                    {
+                        key: "rate",
+                        label: "费率 / VIP",
+                        children: (
+                            <MerchantRateTab
+                                merchantId={merchant.id}
+                                commissionBps={merchant.commissionBps ?? 0}
+                                api={api}
+                                onChanged={() => void loadAll()}
+                            />
+                        ),
+                    },
+                    {
+                        key: "commissions",
+                        label: "收益 / 佣金",
+                        children: <MerchantCommissionTab merchantId={merchant.id} api={api} />,
+                    },
+                    {
+                        key: "reconciliation",
+                        label: "对账扫描",
+                        children: <ReconciliationTab api={api} />,
+                    },
+                    {
+                        key: "audit",
+                        label: "审计轨迹",
+                        children: <MerchantAuditTab merchantId={merchant.id} api={api} />,
+                    },
+                ]}
+            />
             <Modal
                 title={`转属客户 ${reassign?.userId ?? ""}`}
                 open={reassign !== null}
@@ -368,6 +418,11 @@ function MerchantDetailModal({ merchant, onClose }: { merchant: Merchant; onClos
                     />
                     <Input.TextArea value={reassignReason} onChange={(e) => setReassignReason(e.target.value)} placeholder="转属原因（必填，写入审计）" rows={2} />
                     <span>归属版本：{reassign?.version}（并发变更将拒绝提交）</span>
+                    {reassign?.userId && (
+                        <Card size="small" title="该客户转属历史（验收门槛：转属前后报表正确）">
+                            <AssignmentHistoryList userId={reassign.userId} api={api} />
+                        </Card>
+                    )}
                 </Space>
             </Modal>
         </Modal>

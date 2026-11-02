@@ -217,7 +217,7 @@ func (s *Service) GoogleCallbackURL() string {
 
 // ---------- 授权跳转 ----------
 
-func (s *Service) BeginGoogleLogin(nextPath string, acceptedTerms bool) (string, error) {
+func (s *Service) BeginGoogleLogin(nextPath string, acceptedTerms bool, sourceSiteID string) (string, error) {
 	count, err := s.repo.UserCount()
 	if err != nil {
 		return "", err
@@ -236,7 +236,8 @@ func (s *Service) BeginGoogleLogin(nextPath string, acceptedTerms bool) (string,
 	record := &model.OAuthState{
 		ID: kernel.NewID(), Provider: googleProvider, StateHash: HashToken(state),
 		NextPath: safeOAuthNext(nextPath), AcceptedTerms: acceptedTerms,
-		ExpiresAt: time.Now().Add(10 * time.Minute),
+		SourceSiteID: sourceSiteID,
+		ExpiresAt:    time.Now().Add(10 * time.Minute),
 	}
 	if err := s.repo.CreateOAuthState(record); err != nil {
 		return "", err
@@ -355,7 +356,7 @@ func (s *Service) CompleteGoogleLogin(ctx context.Context, stateValue, code stri
 	if err := s.host.EnsureSignupBonus(user.ID); err != nil {
 		return nil, err
 	}
-	if err := s.host.EnsureMerchantAssignment(user.ID, ""); err != nil {
+	if err := s.host.EnsureMerchantAssignment(user.ID, state.SourceSiteID); err != nil {
 		return nil, err
 	}
 	now := time.Now()

@@ -1,8 +1,10 @@
 package handler
 
 import (
+	"errors"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"yingce/backend/internal/app"
 	"yingce/backend/internal/service"
@@ -321,5 +323,134 @@ func RegisterMerchantAdminRoutes(r *gin.RouterGroup, svc *service.Service) {
 			return
 		}
 		ok(c, gin.H{"userId": c.Param("userId"), "vipLevel": req.Level})
+	})
+
+	// M5：订单全链路追踪（订单→扣款→佣金→调整）。
+	g.GET("/orders/:orderId/trace", func(c *gin.Context) {
+		user, err := currentUser(c, svc)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		trace, err := svc.AdminOrderTrace(c.Request.Context(), user, c.Param("orderId"))
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		ok(c, trace)
+	})
+
+	// M5：商户收益汇总（平台视角，与商户自助同口径）。
+	g.GET("/:id/revenue-summary", func(c *gin.Context) {
+		user, err := currentUser(c, svc)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		summary, err := svc.AdminMerchantRevenueSummary(c.Request.Context(), user, c.Param("id"))
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		ok(c, summary)
+	})
+
+	// M5：商户审计轨迹（操作主体/时间/理由）。
+	g.GET("/:id/audit-events", func(c *gin.Context) {
+		user, err := currentUser(c, svc)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
+		limit, _ := strconv.Atoi(c.DefaultQuery("limit", "20"))
+		result, err := svc.AdminMerchantAuditEvents(user, c.Param("id"), page, limit)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		ok(c, result)
+	})
+
+	// M5：对账/资损扫描轮次历史（定时任务落库结果）。
+	g.GET("/reconciliation-runs", func(c *gin.Context) {
+		user, err := currentUser(c, svc)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
+		limit, _ := strconv.Atoi(c.DefaultQuery("limit", "20"))
+		result, err := svc.AdminReconciliationRuns(user, page, limit)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		ok(c, result)
+	})
+
+	// M5：某轮扫描的差异明细。
+	g.GET("/reconciliation-runs/:runId/issues", func(c *gin.Context) {
+		user, err := currentUser(c, svc)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
+		limit, _ := strconv.Atoi(c.DefaultQuery("limit", "50"))
+		result, err := svc.AdminReconciliationIssues(user, c.Param("runId"), page, limit)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		ok(c, result)
+	})
+
+	// M5：手动触发一轮扫描（运维排障用，与定时任务同实现）。
+	g.POST("/reconciliation-runs", func(c *gin.Context) {
+		user, err := currentUser(c, svc)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		var req struct {
+			MerchantID string `json:"merchantId"`
+		}
+		_ = c.ShouldBindJSON(&req)
+		run, err := svc.AdminTriggerReconciliation(user, req.MerchantID)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		ok(c, run)
+	})
+
+	// M5：平台导出佣金流水（全量或按商户过滤）。
+	registerMerchantAdminExportRoutes(g, svc)
+
+	// M5：管理员冲正佣金（写反向记录，不篡改原始流水）。
+	g.POST("/commissions/:ledgerId/reverse", func(c *gin.Context) {
+		user, err := currentUser(c, svc)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		var req struct {
+			Reason string `json:"reason"`
+		}
+		if err := c.ShouldBindJSON(&req); err != nil {
+			fail(c, http.StatusBadRequest, err)
+			return
+		}
+		if strings.TrimSpace(req.Reason) == "" {
+			fail(c, http.StatusBadRequest, errors.New("冲正理由必填"))
+			return
+		}
+		reversal, err := svc.AdminReverseCommission(user, c.Param("ledgerId"), req.Reason)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		ok(c, reversal)
 	})
 }

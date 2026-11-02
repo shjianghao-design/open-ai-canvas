@@ -8,7 +8,22 @@ import (
 )
 
 func loginRequestContext(c *gin.Context) service.LoginContext {
-	return service.LoginContext{IP: c.ClientIP(), UserAgent: c.Request.UserAgent()}
+	return service.LoginContext{
+		IP:           c.ClientIP(),
+		UserAgent:    c.Request.UserAgent(),
+		SourceSiteID: requestSourceSiteID(c),
+	}
+}
+
+// requestSourceSiteID 当前请求命中的商户站点 ID；平台主域（含回退）返回空串。
+//
+// 只认 verified 站点：MerchantSiteMiddleware 已做状态过滤，未命中时上下文里是 nil。
+// 注册链路据此把新用户归属到代理商户，而不是无条件归平台自营。
+func requestSourceSiteID(c *gin.Context) string {
+	if site := MerchantSiteFromContext(c); site != nil {
+		return site.ID
+	}
+	return ""
 }
 
 // 补充 JSON 校验和频控等在认证域调用之前被拒绝的请求；不读取或保存原始请求正文。

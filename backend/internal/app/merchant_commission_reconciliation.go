@@ -64,11 +64,13 @@ func (s *Service) RunReconciliation(merchantID string, limit int) ([]Reconciliat
 				issues = append(issues, ReconciliationIssue{l.BillingOrderID, "commission_rate_mismatch", fmt.Sprintf("commission(%d)≠floor(cash(%d)×bps(%d)/10000)=%d", l.CommissionMicrocredits, l.CashCreditsUsedMicrocredits, l.CommissionBps, expected)})
 			}
 		}
-		// 5. 平台净收益恒等式。
+		// 5. 平台净收益恒等式（实付口径）：net = cash − supply − commission。
+		// 不能用 sale 校验：VIP 折扣与代理八五折让实付低于标准售价，
+		// 用 sale 会把平台没收到的折扣算成收入。
 		if !isReversal {
-			expectedNet := l.SalePriceMicrocredits - l.SupplyPriceMicrocredits - l.CommissionMicrocredits
+			expectedNet := l.CashCreditsUsedMicrocredits - l.SupplyPriceMicrocredits - l.CommissionMicrocredits
 			if l.PlatformNetMicrocredits != expectedNet {
-				issues = append(issues, ReconciliationIssue{l.BillingOrderID, "net_income_broken", fmt.Sprintf("net(%d)≠sale(%d)-supply(%d)-commission(%d)", l.PlatformNetMicrocredits, l.SalePriceMicrocredits, l.SupplyPriceMicrocredits, l.CommissionMicrocredits)})
+				issues = append(issues, ReconciliationIssue{l.BillingOrderID, "net_income_broken", fmt.Sprintf("net(%d)≠cash(%d)-supply(%d)-commission(%d)=%d", l.PlatformNetMicrocredits, l.CashCreditsUsedMicrocredits, l.SupplyPriceMicrocredits, l.CommissionMicrocredits, expectedNet)})
 			}
 		}
 		// 4. 快照与订单一致（订单存在时）。

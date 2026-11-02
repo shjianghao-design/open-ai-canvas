@@ -32,7 +32,7 @@ type MerchantCommissionLedger struct {
 	VIPBps                   int64 `json:"vipBps"`
 	CommissionBps            int64 `json:"commissionBps"`            // 平台配置费率（万分比，按商户）
 	CommissionMicrocredits   int64 `json:"commissionMicrocredits"`   // 佣金 = Cash × CommissionBps ÷ 10000（向下取整）
-	PlatformNetMicrocredits  int64 `json:"platformNetMicrocredits"`  // 平台净收益 = Sale − Supply − Commission（可负）
+	PlatformNetMicrocredits  int64 `json:"platformNetMicrocredits"`  // 平台净收益 = Cash − Supply − Commission（实付口径，可负）
 	PriceVersion             int64 `json:"priceVersion"`
 	// 状态：正常入账 / 管理员冲正（冲正写反向记录，不篡改原始流水）。
 	Status       string    `json:"status" gorm:"size:16;index;not null;default:'active'"`

@@ -688,11 +688,18 @@ func (s *Service) applyMerchantOfferPricing(order *model.BillingOrder, userID st
 		return nil // 无归属记录（历史用户）→ 平台原价
 	}
 	// M4：按用户 VIP 档位取折扣（0=无档位无折扣）。
-	// gorm 命名策略：VIPLevel → v_ip_level 列。
+	// gorm 命名策略：VIPLevel → v_ip_level 列。Select 用了别名 vip_level，
+	// 扫描目标必须是同名结构体字段，不能直接扫 model.User（其字段映射到 v_ip_level），
+	// 否则别名列扫不进 VIPLevel，档位恒为 0，VIP 折扣永远不生效。
 	vipLevel := 0
-	var owner model.User
-	if err := s.repo.DB().Select("v_ip_level AS vip_level").First(&owner, "id = ?", userID).Error; err == nil {
-		vipLevel = owner.VIPLevel
+	var vipRow struct {
+		VIPLevel int `gorm:"column:vip_level"`
+	}
+	if err := s.repo.DB().Model(&model.User{}).
+		Select("v_ip_level AS vip_level").
+		Where("id = ?", userID).
+		Scan(&vipRow).Error; err == nil {
+		vipLevel = vipRow.VIPLevel
 	}
 	quote, err := s.MerchantQuoteForOrder(assignment.MerchantID, "", "", order.ChannelModelID, vipLevel)
 	if err != nil {

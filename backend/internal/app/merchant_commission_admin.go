@@ -32,13 +32,16 @@ func (s *Service) AdminSetMerchantCommissionRate(actor *model.User, merchantID s
 	return s.repo.Merchant(merchantID)
 }
 
-// AdminSetUserVIPLevel 平台管理员设置用户 VIP 档位（0/1/2/3；一期手工指定）。
+// AdminSetUserVIPLevel 平台管理员设置用户 VIP 档位（0-4；一期手工指定）。
+//
+// 上限必须是 4：代理商档位就是 VIP4（AgentVIPLevel），若这里只放到 3，
+// 运营无法给代理客户补设档位，代理折扣只能依赖注册时自动继承，一旦漏设就没有补救手段。
 func (s *Service) AdminSetUserVIPLevel(actor *model.User, userID string, level int) error {
 	if err := s.RequirePlatformAdminForMerchant(actor); err != nil {
 		return err
 	}
-	if level < 0 || level > 3 {
-		return fmt.Errorf("VIP 档位仅允许 0/1/2/3，收到 %d", level)
+	if level < 0 || level > AgentVIPLevel {
+		return fmt.Errorf("VIP 档位仅允许 0-%d，收到 %d", AgentVIPLevel, level)
 	}
 	var user model.User
 	if err := s.repo.DB().First(&user, "id = ?", userID).Error; err != nil {

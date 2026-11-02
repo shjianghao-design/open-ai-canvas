@@ -145,7 +145,7 @@ func TestLinuxDORegistrationAgreement(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			target, err := svc.BeginLinuxDOLogin("/create", tc.accepted)
+			target, err := svc.BeginLinuxDOLogin("/create", tc.accepted, "")
 			if err != nil {
 				t.Fatal(err)
 			}
