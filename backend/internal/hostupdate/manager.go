@@ -47,6 +47,13 @@ type Config struct {
 	// 留空时回落到 .env 的 POSTGRES_USER / POSTGRES_DB，再回落到 open_ai_canvas。
 	DatabaseUser string
 	DatabaseName string
+	// ComposeServices 是要 pull / stop 的 compose 服务名，按顺序传给
+	// `compose pull|stop`。默认 backend,web,yingce-agent（主栈）。
+	//
+	// 精简部署（例如多商户栈只有 backend/web/migrate，没有 yingce-agent）
+	// 必须显式配置，否则 `compose pull ... yingce-agent` 直接报
+	// `no such service: yingce-agent`，更新在 pulling 阶段失败。
+	ComposeServices []string
 }
 
 type commandRunner interface {
@@ -108,6 +115,9 @@ func NewManager(config Config) (*Manager, error) {
 	config.DatabaseService = strings.TrimSpace(config.DatabaseService)
 	if config.DatabaseService == "" {
 		config.DatabaseService = "postgres"
+	}
+	if len(config.ComposeServices) == 0 {
+		config.ComposeServices = []string{"backend", "web", "yingce-agent"}
 	}
 	if err := os.MkdirAll(config.StateDir, 0o700); err != nil {
 		return nil, fmt.Errorf("创建更新器状态目录：%w", err)
@@ -287,7 +297,8 @@ func (m *Manager) runUpdate(fromVersion, targetVersion string) {
 
 	m.setPhase(PhasePulling, "拉取目标版本镜像")
 	targetImages := immutableImageRefs(m.config.Repository, targetVersion)
-	if err := m.composeWithImages(nextCompose, targetVersion, targetImages, m.config.StepTimeout, nil, "pull", "backend", "web", "yingce-agent"); err != nil {
+	pullArgs := append([]string{"pull"}, m.config.ComposeServices...)
+	if err := m.composeWithImages(nextCompose, targetVersion, targetImages, m.config.StepTimeout, nil, pullArgs...); err != nil {
 		m.failWithoutRollback(PhaseFailed, err)
 		return
 	}

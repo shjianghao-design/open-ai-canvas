@@ -48,6 +48,9 @@ func run(ctx context.Context) error {
 		DatabaseService: strings.TrimSpace(os.Getenv("CANVAS_UPDATER_DATABASE_SERVICE")),
 		DatabaseUser:    strings.TrimSpace(os.Getenv("CANVAS_UPDATER_DATABASE_USER")),
 		DatabaseName:    strings.TrimSpace(os.Getenv("CANVAS_UPDATER_DATABASE_NAME")),
+		// 要 pull 的 compose 服务名，逗号分隔。精简部署（多商户栈只有
+		// backend/web/migrate）必须配，否则 pull 阶段报 no such service。
+		ComposeServices: envList("CANVAS_UPDATER_COMPOSE_SERVICES"),
 	})
 	if err != nil {
 		return err
@@ -107,6 +110,21 @@ func env(key, fallback string) string {
 		return value
 	}
 	return fallback
+}
+
+// envList 读逗号分隔的列表，空项丢弃。全空时返回 nil，由 NewManager 填默认值。
+func envList(key string) []string {
+	raw := strings.TrimSpace(os.Getenv(key))
+	if raw == "" {
+		return nil
+	}
+	items := make([]string, 0, 4)
+	for _, item := range strings.Split(raw, ",") {
+		if trimmed := strings.TrimSpace(item); trimmed != "" {
+			items = append(items, trimmed)
+		}
+	}
+	return items
 }
 
 func envDuration(key string, fallback time.Duration) time.Duration {

@@ -1,3 +1,14 @@
+## v1.7.2-mc-r7
+
+修复拉镜像阶段对「精简部署」不成立的问题。
+
+- `startUpdate` 硬编码 `compose pull backend web yingce-agent`。多商户栈只有
+  backend/web/migrate，没有 yingce-agent，更新在 pulling 阶段直接失败：
+  `no such service: yingce-agent`。
+- 新增 `CANVAS_UPDATER_COMPOSE_SERVICES`（逗号分隔，默认
+  `backend,web,yingce-agent` 保持主栈行为），`pull` 用这个列表。
+- `stop` 阶段只停 web/backend，两个栈都有这两个服务，未改。
+
 ## v1.7.2-mc-r6
 
 修复备份阶段对「复用外部数据库实例」的部署不成立的问题。
