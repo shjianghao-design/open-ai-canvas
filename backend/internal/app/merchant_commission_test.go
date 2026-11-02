@@ -388,7 +388,11 @@ func TestAdminReverseCommission(t *testing.T) {
 	}
 }
 
-// VIP 档位设置：管理员设置 0-3，越界拒绝。
+// VIP 档位设置：管理员设置 0-4，越界拒绝。
+//
+// 上限是 AgentVIPLevel(4) 而不是 3：代理商统一档位就是 VIP4（八五折），
+// 审核通过时由 inheritAgentVIPLevel 写入 users.v_ip_level。若这里只放到 3，
+// 管理员就无法给代理客户手工调档，也无法在代理档位异常时修正回 4。
 func TestAdminSetUserVIPLevel(t *testing.T) {
 	db := commissionDB(t)
 	svc, _, user := seedCommissionWorld(t, db)
@@ -401,8 +405,12 @@ func TestAdminSetUserVIPLevel(t *testing.T) {
 	if updated.VIPLevel != 2 {
 		t.Fatalf("vip level = %d, want 2", updated.VIPLevel)
 	}
-	if err := svc.AdminSetUserVIPLevel(admin, user.ID, 4); err == nil {
-		t.Fatal("level 4 should be rejected")
+	// 代理档位本身必须能设置。
+	if err := svc.AdminSetUserVIPLevel(admin, user.ID, AgentVIPLevel); err != nil {
+		t.Fatalf("代理档位 VIP%d 应可设置：%v", AgentVIPLevel, err)
+	}
+	if err := svc.AdminSetUserVIPLevel(admin, user.ID, AgentVIPLevel+1); err == nil {
+		t.Fatalf("level %d 应被拒绝（上限 %d）", AgentVIPLevel+1, AgentVIPLevel)
 	}
 	if err := svc.AdminSetUserVIPLevel(admin, user.ID, -1); err == nil {
 		t.Fatal("negative level should be rejected")

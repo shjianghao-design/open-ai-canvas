@@ -61,11 +61,12 @@ func TestM5RevenueSummaryEqualsLedgerSum(t *testing.T) {
 	if err := db.Where("merchant_id = ?", merchant.ID).Find(&ledgers).Error; err != nil {
 		t.Fatal(err)
 	}
-	var wantSale, wantSupply, wantCommission int64
+	var wantSale, wantSupply, wantCommission, wantCash int64
 	for i := range ledgers {
 		wantSale += ledgers[i].SalePriceMicrocredits
 		wantSupply += ledgers[i].SupplyPriceMicrocredits
 		wantCommission += ledgers[i].CommissionMicrocredits
+		wantCash += ledgers[i].CashCreditsUsedMicrocredits
 	}
 
 	if summary.OrderCount != int64(len(ledgers)) {
@@ -80,9 +81,20 @@ func TestM5RevenueSummaryEqualsLedgerSum(t *testing.T) {
 	if summary.GrossCommissionMicrocredits != wantCommission {
 		t.Fatalf("佣金汇总=%d，明细累加=%d", summary.GrossCommissionMicrocredits, wantCommission)
 	}
-	wantNet := wantSale - wantSupply - wantCommission
+	// 净收益按实付口径（2026-11-02 修订）：实付现金 − 供货价 − 佣金。
+	//
+	// 不能再用「售价 − 供货价 − 佣金」：售价是报价快照，实付是用户实际扣费，
+	// VIP 折扣与代理商八五折会让两者脱节（本夹具里 actual 5/3/8 元 vs 售价 100 元）。
+	// 用售价会把平台没收到的折扣算成收入，账面虚高。口径变更见
+	// merchant_commission.go 顶部注释与 TestSettleCommission* 的同步修订。
+	//
+	// wantCash 从明细独立累加，不用 summary.GrossCashMicrocredits——否则等于拿
+	// 被测值验证被测值，汇总 SQL 把 cash 列算错时这个断言照样通过。
+	wantNet := wantCash - wantSupply - wantCommission
 	if summary.NetIncomeMicrocredits != wantNet {
-		t.Fatalf("净收益=%d，期望 %d", summary.NetIncomeMicrocredits, wantNet)
+		t.Fatalf("净收益=%d，期望 %d（实付现金 %d − 供货 %d − 佣金 %d）",
+			summary.NetIncomeMicrocredits, wantNet,
+			wantCash, wantSupply, wantCommission)
 	}
 }
 

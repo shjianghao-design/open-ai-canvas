@@ -492,5 +492,26 @@ func migrations() []tableMigration {
 		migrateTable[model.CanvasWorkflowVersion]("canvas_workflow_versions"),
 		migrateTable[model.CanvasWorkflowImport]("canvas_workflow_imports"),
 		migrateTable[model.CanvasWorkflowCoverDraft]("canvas_workflow_cover_drafts"),
+		// 多商户栈（mc）专属表。这些表在 schema.go 里注册了模型，AutoMigrate 会建，
+		// 但 SQLite→PostgreSQL 迁移工具走的是这份显式清单，漏登记就会静默丢数据：
+		// 迁移脚本跑完不报错，商户归属、转属历史、对账结果全是空的。
+		//
+		// 顺序按外键依赖：merchants 先于一切引用它的表；sites 依赖 merchants；
+		// members / v_ip_rules / product_* 依赖 merchants；assignments 依赖 users+merchants；
+		// reconciliation_issue 外键指向 run，run 必须在前。
+		migrateTable[model.Merchant]("merchants"),
+		migrateTable[model.MerchantSite]("merchant_sites"),
+		migrateTable[model.MerchantMember]("merchant_members"),
+		migrateTable[model.MerchantVIPRule]("merchant_v_ip_rules"),
+		migrateTable[model.MerchantProductGrant]("merchant_product_grants"),
+		migrateTable[model.MerchantProductOffer]("merchant_product_offers"),
+		migrateTable[model.UserMerchantAssignment]("user_merchant_assignments"),
+		migrateTable[model.MerchantAssignmentHistory]("merchant_assignment_histories"),
+		migrateTable[model.MerchantCommissionLedger]("merchant_commission_ledgers"),
+		migrateTable[model.MerchantReconciliationRun]("merchant_reconciliation_runs"),
+		migrateTable[model.MerchantReconciliationIssue]("merchant_reconciliation_issues"),
+		migrateTable[model.MerchantApplication]("merchant_applications"),
+		migrateTable[model.MerchantReservedSubdomain]("merchant_reserved_subdomains"),
+		migrateTable[model.UserNotification]("user_notifications"),
 	}
 }
