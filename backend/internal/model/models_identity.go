@@ -17,7 +17,11 @@ type User struct {
 	Status          UserStatus `json:"status" gorm:"index;size:24"`
 	// M4：VIP 档位（0=无档位无折扣，1/2/3 按归属商户 MerchantVIPRule 取折扣）。
 	// 一期仅平台管理员手工指定，不做自动升级。
+	// 注意：GORM 默认命名策略把 VIPLevel 映射成 v_ip_level，生产库列名就是 v_ip_level，
+	// finance.go / merchant_commission_admin.go 都按这个列名直接写 SQL，不能改成 vip_level。
 	VIPLevel        int        `json:"vipLevel" gorm:"not null;default:0"`
+	// 推广人标记（主线推广中心）。与商户体系无关，各自独立。
+	IsPromoter      bool       `json:"isPromoter" gorm:"not null;default:false;index"`
 	PasswordHash    string     `json:"-"`
 	LastLoginAt     *time.Time `json:"lastLoginAt"`
 	CreatedAt       time.Time  `json:"createdAt"`

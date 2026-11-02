@@ -39,6 +39,7 @@ type RegisterRequest struct {
 	DisplayName   string       `json:"displayName"`
 	Password      string       `json:"password"`
 	AcceptedTerms bool         `json:"acceptedTerms"`
+	ReferralCode  string       `json:"referralCode"`
 }
 
 type LoginRequest struct {
@@ -253,6 +254,12 @@ func (s *Service) Register(req RegisterRequest) (*AuthSessionResult, error) {
 	if err := s.host.EnsureSignupBonus(user.ID); err != nil {
 		return nil, err
 	}
+	// 推广码绑定（主线）：仅当邀请码有效时执行，失败不影响注册。
+	if count > 0 {
+		s.host.BindReferral(user.ID, req.ReferralCode)
+	}
+	// 商户归属（多商户栈）：无条件执行，失败必须中断注册，
+	// 否则会产生无归属客户，后续下单无法确定收佣商户。
 	if err := s.host.EnsureMerchantAssignment(user.ID, req.LoginContext.SourceSiteID); err != nil {
 		return nil, err
 	}

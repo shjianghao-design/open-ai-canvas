@@ -53,9 +53,9 @@ func merchantTestDB(t *testing.T) *gorm.DB {
 	return db
 }
 
-// TestMigrateSchemaV62CreatesMerchantTables 空库直接迁移到最新版本后，
+// TestMigrateSchemaV80CreatesMerchantTables 空库直接迁移到最新版本后，
 // 商户六表存在、平台自营商户已创建。
-func TestMigrateSchemaV62CreatesMerchantTables(t *testing.T) {
+func TestMigrateSchemaV80CreatesMerchantTables(t *testing.T) {
 	db := merchantTestDB(t)
 	if err := MigrateSchema(db); err != nil {
 		t.Fatalf("fresh migrate: %v", err)
@@ -65,7 +65,7 @@ func TestMigrateSchemaV62CreatesMerchantTables(t *testing.T) {
 		&model.MerchantVIPRule{}, &model.UserMerchantAssignment{}, &model.MerchantAssignmentHistory{},
 	} {
 		if !db.Migrator().HasTable(table) {
-			t.Fatalf("migration v62 did not create table %T", table)
+			t.Fatalf("migration v80 did not create table %T", table)
 		}
 	}
 	var platform model.Merchant
@@ -77,11 +77,14 @@ func TestMigrateSchemaV62CreatesMerchantTables(t *testing.T) {
 	}
 }
 
-// TestMigrateSchemaV62UpgradesExistingDatabase 模拟 v61 旧库：先建到 v61，
-// 造存量用户和存量订单，删 v62 记录后升级——旧客户回填归属，历史订单原值不动。
-func TestMigrateSchemaV62UpgradesExistingDatabase(t *testing.T) {
+// TestMigrateSchemaV80UpgradesExistingDatabase 模拟 v79 旧库：先建到 v79，
+// 造存量用户和存量订单，删 v80 记录后升级——旧客户回填归属，历史订单原值不动。
+//
+// 版本号从 62 改成 80：多商户迁移最初占用 62，与主线 62（drama_shot_segments）撞号，
+// 合并时统一后移到 80-85。本测试验证的是「升级路径」而非具体编号，跟着改即可。
+func TestMigrateSchemaV80UpgradesExistingDatabase(t *testing.T) {
 	db := merchantTestDB(t)
-	// 先用当前代码建出含 v62 的库，随后删除 v62 表与记录，等价于 v61 旧库 + 存量数据。
+	// 先用当前代码建出含 v80 的库，随后删除 v80 表与记录，等价于 v79 旧库 + 存量数据。
 	if err := MigrateSchema(db); err != nil {
 		t.Fatal(err)
 	}
@@ -111,12 +114,12 @@ func TestMigrateSchemaV62UpgradesExistingDatabase(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := db.Where("version = ?", 62).Delete(&schemaMigration{}).Error; err != nil {
+	if err := db.Where("version = ?", 80).Delete(&schemaMigration{}).Error; err != nil {
 		t.Fatal(err)
 	}
 
 	if err := MigrateSchema(db); err != nil {
-		t.Fatalf("upgrade from v61: %v", err)
+		t.Fatalf("upgrade from v79: %v", err)
 	}
 
 	var platform model.Merchant
@@ -145,8 +148,8 @@ func TestMigrateSchemaV62UpgradesExistingDatabase(t *testing.T) {
 	}
 }
 
-// TestMigrateSchemaV62BackfillIdempotent 重复执行迁移不产生重复归属、不重建商户。
-func TestMigrateSchemaV62BackfillIdempotent(t *testing.T) {
+// TestMigrateSchemaV80BackfillIdempotent 重复执行迁移不产生重复归属、不重建商户。
+func TestMigrateSchemaV80BackfillIdempotent(t *testing.T) {
 	db := merchantTestDB(t)
 	if err := MigrateSchema(db); err != nil {
 		t.Fatal(err)
@@ -154,7 +157,7 @@ func TestMigrateSchemaV62BackfillIdempotent(t *testing.T) {
 	if err := db.Create(&model.User{ID: "idem-user-1", Username: "idemuser", Role: model.UserRoleUser, Status: model.UserStatusActive}).Error; err != nil {
 		t.Fatal(err)
 	}
-	// 模拟服务启动再次执行迁移（v62 已应用时应直接跳过；手动重跑 apply 也不得重复回填）。
+	// 模拟服务启动再次执行迁移（v80 已应用时应直接跳过；手动重跑 apply 也不得重复回填）。
 	var platform model.Merchant
 	if err := db.First(&platform, "slug = ?", PlatformSelfMerchantSlug).Error; err != nil {
 		t.Fatal(err)
@@ -185,9 +188,9 @@ func TestMigrateSchemaV62BackfillIdempotent(t *testing.T) {
 	}
 }
 
-// TestMigrateSchemaV62PreservesIdentityIndexes 升级后既有身份唯一索引仍在
+// TestMigrateSchemaV80PreservesIdentityIndexes 升级后既有身份唯一索引仍在
 // （手机号非空唯一、lower(email) 非空唯一），商户迁移不得破坏身份约束。
-func TestMigrateSchemaV62PreservesIdentityIndexes(t *testing.T) {
+func TestMigrateSchemaV80PreservesIdentityIndexes(t *testing.T) {
 	db := merchantTestDB(t)
 	if err := MigrateSchema(db); err != nil {
 		t.Fatal(err)

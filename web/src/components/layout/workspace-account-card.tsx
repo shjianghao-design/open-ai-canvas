@@ -1,5 +1,5 @@
 import { Button } from "antd";
-import { ArrowUpRight, Coins, Handshake, LogOut, RefreshCw, Settings, ShieldCheck, Store } from "lucide-react";
+import { ArrowUpRight, Coins, Gift, Handshake, LogOut, RefreshCw, Settings, ShieldCheck, Store } from "lucide-react";
 import { Link } from "react-router";
 import { useCurrentSite } from "@/hooks/use-current-site";
 import { useMerchantAccess } from "@/hooks/use-merchant-access";
@@ -13,6 +13,7 @@ import "./workspace-account-card.css";
 export function WorkspaceAccountCard({ onWallet, onNavigate }: { onWallet: () => void; onNavigate: () => void }) {
     const user = useUserStore((state) => state.user);
     const creditsEnabled = useUserStore((state) => state.features.creditsEnabled);
+    const referralAvailable = useUserStore((state) => state.referralAvailable);
     const { availableMicrocredits, refreshing, refresh } = useWalletBalance(user?.id, creditsEnabled);
     const { handleLogout, loggingOut } = useWorkspaceLogout();
     // M5：当前域名属于某商户且调用者有管理权限时才显示商户后台入口。
@@ -35,6 +36,7 @@ export function WorkspaceAccountCard({ onWallet, onNavigate }: { onWallet: () =>
             <Link to="/settings?section=profile" onClick={onNavigate}><Settings /><span>账户与设置</span><ArrowUpRight /></Link>
             {merchantAccess ? <Link to="/merchant" onClick={onNavigate}><Store /><span>商户后台</span><ArrowUpRight /></Link> : null}
             {canApplyAgent ? <Link to="/agent" onClick={onNavigate}><Handshake /><span>申请成为代理</span><ArrowUpRight /></Link> : null}
+            {referralAvailable ? <Link to="/referral" onClick={onNavigate}><Gift /><span>推广中心</span><ArrowUpRight /></Link> : null}
             {user.role === "admin" ? <Link to="/admin" onClick={onNavigate}><ShieldCheck /><span>管理员后台</span><ArrowUpRight /></Link> : null}
             <Button danger type="text" icon={<LogOut />} loading={loggingOut} onClick={() => void handleLogout()}>退出登录</Button>
         </nav>

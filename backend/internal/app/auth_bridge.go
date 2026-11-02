@@ -113,6 +113,8 @@ func (h authHost) EnsureSignupBonus(userID string) error {
 	return h.svc.ensureSignupBonus(userID)
 }
 
+// EnsureMerchantAssignment 注册后把用户归属到平台自营商户（多商户栈）。
+// 代理子域注册走的是另一条路径，归属到对应代理商户。
 func (h authHost) EnsureMerchantAssignment(userID string, sourceSiteID string) error {
 	if h.svc == nil {
 		return nil
@@ -121,6 +123,13 @@ func (h authHost) EnsureMerchantAssignment(userID string, sourceSiteID string) e
 	return err
 }
 
+// BindReferral 绑定推广关系（主线推广中心）。
+func (h authHost) BindReferral(inviteeID string, code string) {
+	if h.svc == nil {
+		return
+	}
+	h.svc.bindReferral(inviteeID, code)
+}
 func (h authHost) RecordActivity(userID string, event string, count int) {
 	if h.svc == nil {
 		return

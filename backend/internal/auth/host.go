@@ -26,6 +26,8 @@ type Host interface {
 	// EnsureMerchantAssignment 注册链路归属：新客户默认归平台自营商户。
 	// 幂等；失败时注册必须显式失败，避免产生无归属客户。
 	EnsureMerchantAssignment(userID string, sourceSiteID string) error
+	// BindReferral 记录注册来源推广码；推广码无效或写入失败不影响注册。
+	BindReferral(inviteeID string, code string)
 	RecordActivity(userID string, event string, count int)
 	AllowRequest(ctx context.Context, key string, limit int, window time.Duration) (bool, error)
 	RequestRetryAfter(ctx context.Context, key string, window time.Duration) time.Duration
@@ -45,6 +47,7 @@ func (nopHost) BrandName() string                      { return DefaultBrandName
 func (nopHost) PublicBaseURL() string                  { return "" }
 func (nopHost) EnsureSignupBonus(string) error         { return nil }
 func (nopHost) EnsureMerchantAssignment(string, string) error { return nil }
+func (nopHost) BindReferral(string, string)                   {}
 func (nopHost) RecordActivity(string, string, int)     {}
 func (nopHost) AllowRequest(context.Context, string, int, time.Duration) (bool, error) {
 	return true, nil

@@ -66,7 +66,9 @@ RUN npm ci --omit=dev --ignore-scripts --registry=https://registry.npmmirror.com
 
 FROM node:22.19-alpine
 
-RUN sed -i 's|dl-cdn.alpinelinux.org|mirrors.aliyun.com|g' /etc/apk/repositories && apk add --no-cache ca-certificates tzdata wget \
+# 国内构建走阿里云镜像源（HEAD 侧改动），同时装上主线需要的 ffmpeg/ffprobe：
+# 短剧抽取剧情段视频最后一帧、时间线合成成片与视频播放转码都依赖它。
+RUN sed -i 's|dl-cdn.alpinelinux.org|mirrors.aliyun.com|g' /etc/apk/repositories && apk add --no-cache ca-certificates tzdata wget ffmpeg \
     && addgroup -S app \
     && adduser -S app -G app
 

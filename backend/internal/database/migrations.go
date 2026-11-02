@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
+	"strings"
 	"time"
 
 	"yingce/backend/internal/kernel"
@@ -12,7 +14,11 @@ import (
 	"gorm.io/gorm"
 )
 
-const CurrentSchemaVersion int64 = 67
+// CurrentSchemaVersion 是程序支持的最高 schema 版本。
+//
+// 85 = 主线 79 + 多商户 6 个迁移（80-85）。启动时要求 MAX(version) 恰好等于本值：
+// 低于它说明迁移没跑完，高于它说明库里是更新版本的程序写的，两者都拒绝启动。
+const CurrentSchemaVersion int64 = 85
 
 const baselineSchemaChecksum = "sha256:open-ai-canvas-schema-v1-20260830"
 const schemaMigrationAppliedAtIndexChecksum = "sha256:schema-migrations-applied-at-index-v2-20260830"
@@ -198,13 +204,83 @@ var schemaMigrations = []migration{
 	}},
 	{version: 56, name: "sql_perf_indexes", checksum: "sha256:sql-perf-indexes-v56-20261016", apply: migrateSchemaV56},
 	{version: 57, name: "canvas_multi_session_sync", checksum: "sha256:canvas-multi-session-sync-v57", apply: migrateCanvasCollaboration},
-	{version: 58, name: "resource_cold_backup", checksum: "sha256:resource-cold-backup-v58-20261022", apply: func(tx *gorm.DB) error {
-		// AutoMigrate 只补新列，不改动既有列定义；resources 表新增 cold_backup_status。
-		return tx.AutoMigrate(&model.Resource{})
+	{version: 58, name: "agent_memory_proposals", checksum: "sha256:agent-memory-proposals-v58", apply: func(tx *gorm.DB) error {
+		return tx.AutoMigrate(&model.AgentLesson{}, &model.AgentMemorySetting{}, &model.AgentMemoryProposal{}, &model.AgentMemoryRevision{})
 	}},
-	{version: 59, name: "canvas_workflow_templates", checksum: "sha256:canvas-workflow-templates-v59-20261026", apply: migrateCanvasWorkflowTemplates},
-	{version: 60, name: "canvas_workflow_versioning", checksum: "sha256:canvas-workflow-versioning-v60-20261026", apply: migrateCanvasWorkflowVersioning},
-	{version: 61, name: "canvas_workflow_catalog_metadata", checksum: "sha256:canvas-workflow-catalog-metadata-v61-20261027", apply: func(tx *gorm.DB) error {
+	{version: 59, name: "channel_model_protocol_length", checksum: "sha256:channel-model-protocol-length-v59", apply: migrateChannelModelProtocolLength},
+	{version: 60, name: "user_feedbacks", checksum: "sha256:user-feedbacks-v60-20261020", apply: func(tx *gorm.DB) error {
+		return tx.AutoMigrate(&model.UserFeedback{})
+	}},
+	{version: 61, name: "drama_production", checksum: "sha256:drama-production-v61-20261024", apply: func(tx *gorm.DB) error {
+		return tx.AutoMigrate(&model.DramaProduction{}, &model.DramaCast{}, &model.DramaEpisode{}, &model.DramaShot{}, &model.DramaTake{}, &model.DramaJob{})
+	}},
+	{version: 62, name: "drama_shot_segments", checksum: "sha256:drama-shot-segments-v62-20261024", apply: func(tx *gorm.DB) error {
+		// 镜头级视频模型已随 v67 移到剧情段，这里只补仍存在的列。
+		for _, field := range []string{"SegmentIndex", "SegmentTitle"} {
+			if !tx.Migrator().HasColumn(&model.DramaShot{}, field) {
+				if err := tx.Migrator().AddColumn(&model.DramaShot{}, field); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	}},
+	{version: 63, name: "drama_job_attempts", checksum: "sha256:drama-job-attempts-v63-20261024", apply: func(tx *gorm.DB) error {
+		if tx.Migrator().HasColumn(&model.DramaJob{}, "AttemptsJSON") {
+			return nil
+		}
+		return tx.Migrator().AddColumn(&model.DramaJob{}, "AttemptsJSON")
+	}},
+	{version: 64, name: "drama_media_release", checksum: "sha256:drama-media-release-v64-20261024", apply: func(tx *gorm.DB) error {
+		if !tx.Migrator().HasColumn(&model.DramaProduction{}, "AssetsReleased") {
+			if err := tx.Migrator().AddColumn(&model.DramaProduction{}, "AssetsReleased"); err != nil {
+				return err
+			}
+		}
+		if !tx.Migrator().HasColumn(&model.DramaEpisode{}, "MediaReleased") {
+			return tx.Migrator().AddColumn(&model.DramaEpisode{}, "MediaReleased")
+		}
+		return nil
+	}},
+	{version: 65, name: "drama_shot_transition", checksum: "sha256:drama-shot-transition-v65-20261025", apply: func(tx *gorm.DB) error {
+		if tx.Migrator().HasColumn(&model.DramaShot{}, "Transition") {
+			return nil
+		}
+		return tx.Migrator().AddColumn(&model.DramaShot{}, "Transition")
+	}},
+	{version: 66, name: "drama_prompt_overrides", checksum: "sha256:drama-prompt-overrides-v66-20261025", apply: func(tx *gorm.DB) error {
+		// 镜头级提示词改写已在 v67 移除，这里只建剧情段表。
+		return tx.AutoMigrate(&model.DramaSegment{})
+	}},
+	{version: 67, name: "drama_segment_production", checksum: "sha256:drama-segment-production-v67-20261026", apply: migrateDramaSegmentProduction},
+	{version: 68, name: "drama_segment_revision", checksum: "sha256:drama-segment-revision-v68-20261026", apply: migrateDramaSegmentRevision},
+	{version: 69, name: "storage_products", checksum: "sha256:storage-products-v69-20261026", apply: func(tx *gorm.DB) error {
+		// 已有商品和订单通过列默认值成为 credits 类型。
+		return tx.AutoMigrate(&model.TopupProduct{}, &model.PaymentOrder{}, &model.UserStorageGrant{}, &model.UserStorageState{})
+	}},
+	{version: 70, name: "resource_offload_jobs", checksum: "sha256:resource-offload-jobs-v70-20261026", apply: func(tx *gorm.DB) error {
+		return tx.AutoMigrate(&model.ResourceOffloadJob{})
+	}},
+	{version: 71, name: "drama_segment_mode", checksum: "sha256:drama-segment-mode-v71-20261026", apply: migrateDramaSegmentMode},
+	{version: 72, name: "referral_center", checksum: "sha256:referral-center-v72-20261027", apply: migrateReferralCenter},
+	{version: 73, name: "drama_episode_source_format", checksum: "sha256:drama-episode-source-format-v73-20261027", apply: func(tx *gorm.DB) error {
+		// 旧集没有素材类型，空串按小说原文处理。
+		if tx.Migrator().HasColumn(&model.DramaEpisode{}, "SourceFormat") {
+			return nil
+		}
+		return tx.Migrator().AddColumn(&model.DramaEpisode{}, "SourceFormat")
+	}},
+	{version: 74, name: "drama_segment_references", checksum: "sha256:drama-segment-references-v74-20261027", apply: func(tx *gorm.DB) error {
+		// 空串表示按镜头自动取参考图，旧段保持原行为。
+		if tx.Migrator().HasColumn(&model.DramaSegment{}, "ReferenceCastIDsJSON") {
+			return nil
+		}
+		return tx.Migrator().AddColumn(&model.DramaSegment{}, "ReferenceCastIDsJSON")
+	}},
+	// 工作流模板库：官方线在 74 之后追加，既有迁移编号保持不变。
+	{version: 75, name: "canvas_workflow_templates", checksum: "sha256:canvas-workflow-templates-v75-20261027", apply: migrateCanvasWorkflowTemplates},
+	{version: 76, name: "canvas_workflow_versioning", checksum: "sha256:canvas-workflow-versioning-v76-20261027", apply: migrateCanvasWorkflowVersioning},
+	{version: 77, name: "canvas_workflow_catalog_metadata", checksum: "sha256:canvas-workflow-catalog-metadata-v77-20261027", apply: func(tx *gorm.DB) error {
 		if err := tx.AutoMigrate(&model.CanvasWorkflowTemplate{}, &model.CanvasWorkflowVersion{}, &model.CanvasWorkflowCoverDraft{}); err != nil {
 			return err
 		}
@@ -215,94 +291,138 @@ var schemaMigrations = []migration{
 			SET description = COALESCE(NULLIF(description, ''), (SELECT description FROM canvas_workflow_templates WHERE canvas_workflow_templates.id = canvas_workflow_versions.template_id))
 			WHERE COALESCE(description, '') = ''`).Error
 	}},
-	{version: 62, name: "merchant_tenancy_base", checksum: "sha256:merchant-tenancy-base-v62-20261029", apply: migrateMerchantTenancyBase},
-	{version: 63, name: "merchant_product_offering", checksum: "sha256:merchant-product-offering-v63-20261030", apply: migrateMerchantProductOffering},
-	{version: 64, name: "merchant_commission_ledger", checksum: "sha256:merchant-commission-ledger-v64-20261030", apply: migrateMerchantCommissionLedger},
-	{version: 65, name: "merchant_reconciliation_result", checksum: "sha256:merchant-reconciliation-result-v65-20261101", apply: migrateMerchantReconciliation},
-	{version: 66, name: "merchant_agent_program", checksum: "sha256:merchant-agent-program-v66-20261102", apply: migrateMerchantAgent},
-	{version: 67, name: "merchant_site_domain_global", checksum: "sha256:merchant-site-domain-global-v67-20261102", apply: migrateMerchantSiteDomainGlobal},
+	// 冷备：官方线已用到 77，本项从自有分支前移，编号顺延到 78。
+	{version: 78, name: "resource_cold_backup", checksum: "sha256:resource-cold-backup-v78-20261022", apply: func(tx *gorm.DB) error {
+		// AutoMigrate 只补新列，不改动既有列定义；resources 表新增 cold_backup_status。
+		return tx.AutoMigrate(&model.Resource{})
+	}},
+	// 内置模板的示例素材从 PNG 换成 WebP（251MB -> 15.8MB），代码里的新路径只对
+	// 全新安装生效：存量库的 revision 已 >1，ensureOneBuiltinCanvasWorkflow 出于
+	// 保护管理员改动不会再覆盖，模板详情会一直指向已不存在的 .png 而整片空白。
+	// 这里只做机械的路径改写，不改动任何提示词、参数或布局。
+	{version: 79, name: "canvas_workflow_sample_assets_webp", checksum: "sha256:canvas-workflow-sample-assets-webp-v79-20261028", apply: migrateCanvasWorkflowSampleAssetsToWebP},
+	// 以下 6 个是多商户栈（mc）专属迁移。
+	//
+	// 版本号从 80 起：多商户分支最初占用 62-67，与主线 62-67（drama_* / storage_products /
+	// resource_offload_jobs / drama_segment_mode / referral_center）撞号。撞号的后果不是
+	// 报错而是静默错乱——schema_migrations 以 version 为主键，主线的 62 先落库后，多商户的
+	// 62 会被判定「已应用」直接跳过，商户表永远建不出来，启动时 CurrentSchemaVersion 校验
+	// 却因为 MAX(version) 达标而放行，直到第一次访问商户接口才炸 relation does not exist。
+	// 因此必须跳到主线尾部之后重新编号，且 checksum 同步改，避免旧库把新版本当成已应用。
+	{version: 80, name: "merchant_tenancy_base", checksum: "sha256:merchant-tenancy-base-v80-20261102", apply: migrateMerchantTenancyBase},
+	{version: 81, name: "merchant_product_offering", checksum: "sha256:merchant-product-offering-v81-20261102", apply: migrateMerchantProductOffering},
+	{version: 82, name: "merchant_commission_ledger", checksum: "sha256:merchant-commission-ledger-v82-20261102", apply: migrateMerchantCommissionLedger},
+	{version: 83, name: "merchant_reconciliation_result", checksum: "sha256:merchant-reconciliation-result-v83-20261102", apply: migrateMerchantReconciliation},
+	{version: 84, name: "merchant_agent_program", checksum: "sha256:merchant-agent-program-v84-20261102", apply: migrateMerchantAgent},
+	{version: 85, name: "merchant_site_domain_global", checksum: "sha256:merchant-site-domain-global-v85-20261102", apply: migrateMerchantSiteDomainGlobal},
 }
 
-// migrateCanvasWorkflowTemplates 单独建表，不能依赖 version 1 的 AutoMigrate：
-// 已上线数据库的 version 1 早已记录为完成，新增模型不会在那里补建，工作流接口会报
-// relation does not exist。独立版本让旧库升级时也能拿到这张表。
-func migrateCanvasWorkflowTemplates(tx *gorm.DB) error {
-	return tx.AutoMigrate(&model.CanvasWorkflowTemplate{})
+// canvasWorkflowSamplePNGRef 匹配内置模板里指向示例素材的 PNG 静态路径。
+var canvasWorkflowSamplePNGRef = regexp.MustCompile(`(/workflow-samples-reference[0-9]*/[^"]*?)\.png"`)
+
+// canvasWorkflowSamplePNGMime 匹配示例素材节点的 MIME 字段。
+// 库里既有 json.Marshal 产出的紧凑格式，也有编辑器落库的带空格格式，两种都要覆盖。
+var canvasWorkflowSamplePNGMime = regexp.MustCompile(`("mimeType"\s*:\s*)"image/png"`)
+
+// rewriteCanvasWorkflowSampleAssets 就地把示例素材的 PNG 路径与 MIME 换成 WebP。
+func rewriteCanvasWorkflowSampleAssets(raw string) string {
+	if !strings.Contains(raw, "/workflow-samples-reference") {
+		return raw
+	}
+	out := canvasWorkflowSamplePNGRef.ReplaceAllString(raw, `$1.webp"`)
+	// 这些载荷里的 image/png 只对应示例素材，路径改了 MIME 必须同步改。
+	out = canvasWorkflowSamplePNGMime.ReplaceAllString(out, `$1"image/webp"`)
+	return out
 }
 
-// migrateCanvasWorkflowVersioning 引入草稿/发布双态、版本快照与导入统计。
-//
-// 升级要点：
-//   - 旧表只有 payload_json 一个可写区，升级时把它迁移到 draft_json，
-//     并生成一条 v1 版本记录，保证已发布模板不丢内容。
-//   - enabled 默认 true，避免升级后所有模板突然消失。
-func migrateCanvasWorkflowVersioning(tx *gorm.DB) error {
-	if err := tx.AutoMigrate(&model.CanvasWorkflowTemplate{}, &model.CanvasWorkflowVersion{}, &model.CanvasWorkflowImport{}); err != nil {
+func migrateCanvasWorkflowSampleAssetsToWebP(tx *gorm.DB) error {
+	var templates []model.CanvasWorkflowTemplate
+	if err := tx.Select("id", "draft_json").Find(&templates).Error; err != nil {
 		return err
 	}
-	// 旧数据回填：payload_json -> draft_json + 一条 v1 快照。
-	// 旧列已从模型移除，这里用原生 SQL 读取，避免依赖已删除的结构体字段。
-	type legacyRow struct {
-		ID        string
-		Slug      string
-		Published bool
-		Payload   string
-	}
-	var legacy []legacyRow
-	if tx.Migrator().HasColumn("canvas_workflow_templates", "payload_json") {
-		if err := tx.Raw("SELECT id, slug, published, COALESCE(payload_json, '') AS payload FROM canvas_workflow_templates WHERE COALESCE(draft_json, '') = '' AND COALESCE(payload_json, '') <> ''").Scan(&legacy).Error; err != nil {
+	for _, item := range templates {
+		updated := rewriteCanvasWorkflowSampleAssets(item.DraftJSON)
+		if updated == item.DraftJSON {
+			continue
+		}
+		if err := tx.Model(&model.CanvasWorkflowTemplate{}).Where("id = ?", item.ID).
+			Update("draft_json", updated).Error; err != nil {
 			return err
 		}
 	}
-	for index := range legacy {
-		item := legacy[index]
-		payload := item.Payload
-		if err := tx.Model(&model.CanvasWorkflowTemplate{}).Where("id = ?", item.ID).Updates(map[string]any{
-			"draft_json": payload,
-			"enabled":    true,
-			"revision":   1,
-		}).Error; err != nil {
-			return err
-		}
-		if !item.Published {
+
+	var versions []model.CanvasWorkflowVersion
+	if err := tx.Select("id", "payload_json").Find(&versions).Error; err != nil {
+		return err
+	}
+	for _, item := range versions {
+		updated := rewriteCanvasWorkflowSampleAssets(item.PayloadJSON)
+		if updated == item.PayloadJSON {
 			continue
 		}
-		var existing int64
-		if err := tx.Model(&model.CanvasWorkflowVersion{}).Where("template_id = ?", item.ID).Count(&existing).Error; err != nil {
-			return err
-		}
-		if existing > 0 {
-			continue
-		}
-		version := model.CanvasWorkflowVersion{
-			ID:          kernel.NewID(),
-			TemplateID:  item.ID,
-			Version:     1,
-			PayloadJSON: payload,
-			NodeCount:   canvasWorkflowNodeCount(payload),
-			CreatedAt:   time.Now(),
-		}
-		if err := tx.Create(&version).Error; err != nil {
-			return err
-		}
-		if err := tx.Model(&model.CanvasWorkflowTemplate{}).Where("id = ?", item.ID).Updates(map[string]any{
-			"latest_version_id": version.ID,
-			"version":           1,
-		}).Error; err != nil {
+		if err := tx.Model(&model.CanvasWorkflowVersion{}).Where("id = ?", item.ID).
+			Update("payload_json", updated).Error; err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func canvasWorkflowNodeCount(payload string) int {
-	var document struct {
-		Nodes []any `json:"nodes"`
+// migrateReferralCenter 增加推广人标记和推广码、绑定、返佣三张表；旧用户默认不是推广人。
+func migrateReferralCenter(tx *gorm.DB) error {
+	if !tx.Migrator().HasColumn(&model.User{}, "IsPromoter") {
+		if err := tx.Migrator().AddColumn(&model.User{}, "IsPromoter"); err != nil {
+			return err
+		}
 	}
-	if err := json.Unmarshal([]byte(payload), &document); err != nil {
-		return 0
+	if !tx.Migrator().HasIndex(&model.User{}, "IsPromoter") {
+		if err := tx.Migrator().CreateIndex(&model.User{}, "IsPromoter"); err != nil {
+			return err
+		}
 	}
-	return len(document.Nodes)
+	return tx.AutoMigrate(&model.ReferralProfile{}, &model.ReferralBinding{}, &model.ReferralCommission{})
+}
+
+// migrateDramaSegmentMode 把旧的剧情段目标秒数改写为新的切段模式：大于 0 的是用户指定的固定时长，0 表示按模型上限，即智能。
+func migrateDramaSegmentMode(tx *gorm.DB) error {
+	var rows []model.DramaProduction
+	if err := tx.Select("project_id", "settings_json").Find(&rows).Error; err != nil {
+		return err
+	}
+	for _, row := range rows {
+		var settings map[string]any
+		if err := json.Unmarshal([]byte(row.SettingsJSON), &settings); err != nil {
+			continue
+		}
+		storyboard, ok := settings["storyboard"].(map[string]any)
+		if !ok {
+			continue
+		}
+		if _, done := storyboard["segmentMode"]; done {
+			continue
+		}
+		storyboard["segmentMode"] = "auto"
+		if seconds, _ := storyboard["segmentSeconds"].(float64); seconds > 0 {
+			storyboard["segmentMode"] = "fixed"
+		} else {
+			delete(storyboard, "segmentSeconds")
+		}
+		encoded, err := json.Marshal(settings)
+		if err != nil {
+			return err
+		}
+		if err := tx.Model(&model.DramaProduction{}).Where("project_id = ?", row.ProjectID).Update("settings_json", string(encoded)).Error; err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func migrateChannelModelProtocolLength(tx *gorm.DB) error {
+	if tx.Dialector.Name() == "postgres" {
+		return tx.Exec("ALTER TABLE channel_models ALTER COLUMN protocol TYPE varchar(64)").Error
+	}
+	return tx.Migrator().AlterColumn(&model.ChannelModel{}, "Protocol")
 }
 
 func migratePrefixedIDSequenceReconcile(tx *gorm.DB) error {
@@ -789,4 +909,190 @@ func RequireSchemaVersion(db *gorm.DB) error {
 		return fmt.Errorf("数据库结构版本 %d 高于程序支持的 %d，拒绝使用旧程序连接新数据库", status.Current, status.Expected)
 	}
 	return nil
+}
+
+// migrateDramaSegmentProduction 把短剧制作从“每镜配音 + 首帧 + 单镜视频”改为“每个剧情段生成一个带对白的视频”：
+// 先把旧媒体槽位归档到版本库，暂停旧工作，然后删除逐镜媒体列。
+func migrateDramaSegmentProduction(tx *gorm.DB) error {
+	// Archive current legacy slots before removing their columns. Takes and resources are never deleted.
+	legacy := false
+	for _, slot := range []struct{ column, kind string }{{"audio_resource_id", "audio"}, {"frame_resource_id", "frame"}, {"video_resource_id", "video"}} {
+		if !tx.Migrator().HasColumn(&model.DramaShot{}, slot.column) {
+			continue
+		}
+		legacy = true
+		var rows []struct {
+			ID, ProjectID, ResourceID string
+			DurationMs                int64
+		}
+		if err := tx.Model(&model.DramaShot{}).Select("id,project_id,duration_ms," + slot.column + " AS resource_id").Where(slot.column + " IS NOT NULL AND " + slot.column + " <> ''").Scan(&rows).Error; err != nil {
+			return err
+		}
+		for _, row := range rows {
+			var count int64
+			if err := tx.Model(&model.DramaTake{}).Where("owner_id = ? AND kind = ? AND resource_id = ?", row.ID, slot.kind, row.ResourceID).Count(&count).Error; err != nil {
+				return err
+			}
+			if count > 0 {
+				continue
+			}
+			var version int
+			if err := tx.Model(&model.DramaTake{}).Where("owner_id = ? AND kind = ?", row.ID, slot.kind).Select("COALESCE(MAX(version),0)").Scan(&version).Error; err != nil {
+				return err
+			}
+			take := model.DramaTake{ID: kernel.NewID(), ProjectID: row.ProjectID, OwnerID: row.ID, Kind: slot.kind, Version: version + 1, ResourceID: row.ResourceID, DurationMs: row.DurationMs, Prompt: "逐镜流程迁移保留的历史产物", CreatedAt: time.Now()}
+			if err := tx.Create(&take).Error; err != nil {
+				return err
+			}
+		}
+	}
+	if err := tx.AutoMigrate(&model.DramaSegment{}); err != nil {
+		return err
+	}
+	if !tx.Migrator().HasColumn(&model.DramaShot{}, "PropIDsJSON") {
+		if err := tx.Migrator().AddColumn(&model.DramaShot{}, "PropIDsJSON"); err != nil {
+			return err
+		}
+	}
+	if !tx.Migrator().HasColumn(&model.DramaEpisode{}, "Approved") {
+		if err := tx.Migrator().AddColumn(&model.DramaEpisode{}, "Approved"); err != nil {
+			return err
+		}
+	}
+	if legacy {
+		if err := tx.Model(&model.DramaProduction{}).Where("project_id IN (?)", tx.Model(&model.DramaEpisode{}).Select("project_id").Where("stage <> ?", "done")).Updates(map[string]any{"status": "paused", "pause_reason": "已切换剧情段制作，请核对剧本、视频模型并重新改编未完成的集；历史产物已保留", "revision": gorm.Expr("revision + 1")}).Error; err != nil {
+			return err
+		}
+		if err := tx.Model(&model.DramaEpisode{}).Where("stage <> ?", "done").Updates(map[string]any{"stage": "script", "media_released": false, "approved": false, "error": "旧逐镜流程已停用，请确认设置后点击重新改编", "revision": gorm.Expr("revision + 1")}).Error; err != nil {
+			return err
+		}
+	}
+	if err := tx.Model(&model.DramaJob{}).Where("kind IN ? AND status IN ?", []string{"voice", "frame", "video"}, []string{"queued", "running"}).Updates(map[string]any{"status": "canceled", "error": "已切换剧情段制作，原任务保留在任务记录中", "finished_at": time.Now()}).Error; err != nil {
+		return err
+	}
+	if legacy {
+		if err := tx.Model(&model.DramaJob{}).Where("status IN ?", []string{"queued", "running"}).Updates(map[string]any{"status": "canceled", "error": "旧制作流程已暂停，禁止自动重发", "finished_at": time.Now()}).Error; err != nil {
+			return err
+		}
+	}
+	for _, column := range []string{"video_model_json", "speaker_cast_id", "frame_prompt_override", "video_prompt_override", "audio_resource_id", "audio_duration_ms", "audio_status", "frame_resource_id", "frame_status", "video_resource_id", "video_status", "approved", "locked", "error"} {
+		if tx.Migrator().HasColumn(&model.DramaShot{}, column) {
+			if err := tx.Migrator().DropColumn(&model.DramaShot{}, column); err != nil {
+				return fmt.Errorf("删除旧镜头列 %s: %w", column, err)
+			}
+		}
+	}
+	if tx.Migrator().HasColumn(&model.DramaCast{}, "voice_key") {
+		if err := tx.Migrator().DropColumn(&model.DramaCast{}, "voice_key"); err != nil {
+			return err
+		}
+	}
+	if tx.Migrator().HasColumn(&model.DramaEpisode{}, "frames_approved") {
+		if err := tx.Migrator().DropColumn(&model.DramaEpisode{}, "frames_approved"); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func migrateDramaSegmentRevision(tx *gorm.DB) error {
+	if err := migrateDramaSegmentProduction(tx); err != nil {
+		return err
+	}
+	if err := tx.AutoMigrate(&model.DramaCast{}, &model.DramaSegment{}); err != nil {
+		return err
+	}
+	// v67 installations may already have segment work in flight without revision snapshots.
+	if err := tx.Model(&model.DramaProduction{}).Where("project_id IN (?)", tx.Model(&model.DramaJob{}).Select("project_id").Where("kind IN ? AND status IN ?", []string{"segment_prompt", "segment_video", "render", "script"}, []string{"queued", "running"})).Updates(map[string]any{"status": "paused", "pause_reason": "制作合同已升级，请核对任务记录后重试或重新改编"}).Error; err != nil {
+		return err
+	}
+	if err := tx.Model(&model.DramaSegment{}).Where("prompt_status = ?", "running").Updates(map[string]any{"prompt_status": "failed", "prompt_error": "任务合同升级，请核对原任务后重试"}).Error; err != nil {
+		return err
+	}
+	if err := tx.Model(&model.DramaSegment{}).Where("video_status IN ?", []string{"running", "queued"}).Updates(map[string]any{"video_status": "failed", "video_error": "任务合同升级，请核对原任务后重试"}).Error; err != nil {
+		return err
+	}
+	return tx.Model(&model.DramaJob{}).Where("status IN ?", []string{"queued", "running"}).Updates(map[string]any{"status": "canceled", "error": "任务合同升级，原任务保留，需人工核对", "finished_at": time.Now()}).Error
+}
+
+// migrateCanvasWorkflowTemplates 单独建表，不能依赖 version 1 的 AutoMigrate：
+// 已上线数据库的 version 1 早已记录为完成，新增模型不会在那里补建，工作流接口会报
+// relation does not exist。独立版本让旧库升级时也能拿到这张表。
+func migrateCanvasWorkflowTemplates(tx *gorm.DB) error {
+	return tx.AutoMigrate(&model.CanvasWorkflowTemplate{})
+}
+
+// migrateCanvasWorkflowVersioning 引入草稿/发布双态、版本快照与导入统计。
+//
+// 升级要点：
+//   - 旧表只有 payload_json 一个可写区，升级时把它迁移到 draft_json，
+//     并生成一条 v1 版本记录，保证已发布模板不丢内容。
+//   - enabled 默认 true，避免升级后所有模板突然消失。
+func migrateCanvasWorkflowVersioning(tx *gorm.DB) error {
+	if err := tx.AutoMigrate(&model.CanvasWorkflowTemplate{}, &model.CanvasWorkflowVersion{}, &model.CanvasWorkflowImport{}); err != nil {
+		return err
+	}
+	// 旧数据回填：payload_json -> draft_json + 一条 v1 快照。
+	// 旧列已从模型移除，这里用原生 SQL 读取，避免依赖已删除的结构体字段。
+	type legacyRow struct {
+		ID        string
+		Slug      string
+		Published bool
+		Payload   string
+	}
+	var legacy []legacyRow
+	if tx.Migrator().HasColumn("canvas_workflow_templates", "payload_json") {
+		if err := tx.Raw("SELECT id, slug, published, COALESCE(payload_json, '') AS payload FROM canvas_workflow_templates WHERE COALESCE(draft_json, '') = '' AND COALESCE(payload_json, '') <> ''").Scan(&legacy).Error; err != nil {
+			return err
+		}
+	}
+	for index := range legacy {
+		item := legacy[index]
+		payload := item.Payload
+		if err := tx.Model(&model.CanvasWorkflowTemplate{}).Where("id = ?", item.ID).Updates(map[string]any{
+			"draft_json": payload,
+			"enabled":    true,
+			"revision":   1,
+		}).Error; err != nil {
+			return err
+		}
+		if !item.Published {
+			continue
+		}
+		var existing int64
+		if err := tx.Model(&model.CanvasWorkflowVersion{}).Where("template_id = ?", item.ID).Count(&existing).Error; err != nil {
+			return err
+		}
+		if existing > 0 {
+			continue
+		}
+		version := model.CanvasWorkflowVersion{
+			ID:          kernel.NewID(),
+			TemplateID:  item.ID,
+			Version:     1,
+			PayloadJSON: payload,
+			NodeCount:   canvasWorkflowNodeCount(payload),
+			CreatedAt:   time.Now(),
+		}
+		if err := tx.Create(&version).Error; err != nil {
+			return err
+		}
+		if err := tx.Model(&model.CanvasWorkflowTemplate{}).Where("id = ?", item.ID).Updates(map[string]any{
+			"latest_version_id": version.ID,
+			"version":           1,
+		}).Error; err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func canvasWorkflowNodeCount(payload string) int {
+	var document struct {
+		Nodes []any `json:"nodes"`
+	}
+	if err := json.Unmarshal([]byte(payload), &document); err != nil {
+		return 0
+	}
+	return len(document.Nodes)
 }

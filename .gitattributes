@@ -5,3 +5,8 @@ docker/*.sh text eol=lf
 *.sh text eol=lf
 Dockerfile text eol=lf
 *.conf text eol=lf
+# golden 快照必须逐字节比对：Go 的 json.MarshalIndent 产出 LF，
+# 而 Windows 上 core.autocrlf=true 会把检出转成 CRLF，导致
+# TestCloudAgentToolSchemaGolden / TestCloudAgentSupportedToolNamesGolden
+# 在本地必失败、在 Linux CI 却通过。固定为 LF 让两边行为一致。
+backend/internal/app/testdata/agent_tools/*.json text eol=lf

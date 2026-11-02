@@ -65,7 +65,7 @@ export type CanvasGenerationBatchStatus = "queued" | "running" | "partial_failed
 export type CanvasGenerationBatchItemStatus = "waiting" | "submitting" | "queued" | "running" | "succeeded" | "failed" | "cancelled";
 export type CanvasImageGenerationType = "generation" | "edit";
 export type CanvasWorkflowKind = "free" | "script" | "story_input" | "character" | "scene" | "storyboard" | "shot" | "final" | "styleboard" | "reference_set" | "reference_video" | "action_board";
-export type CanvasVideoEditOperation = "text_to_video" | "image_to_video" | "reference_to_video" | "extend" | "inpaint" | "replace_element" | "camera_motion" | "style_transfer" | "audio_to_video" | "compare_versions" | "concat";
+export type CanvasVideoEditOperation = "text_to_video" | "image_to_video" | "reference_to_video" | "extend" | "inpaint" | "replace_element" | "camera_motion" | "style_transfer" | "audio_to_video" | "compare_versions" | "concat" | "enhance";
 export type CanvasSkillCategory = "writing" | "storyboard" | "image" | "video" | "utility";
 export type CanvasSkillOutputMode = "text" | "json" | "image_prompt" | "workflow";
 export type StoryboardColumn =
@@ -252,6 +252,24 @@ export type CanvasSkillSnapshot = {
     tags: string[];
 };
 
+/** 媒体字段沿用 metadata 原字段名，资源引用扫描和本地缓存清理可直接识别 storageKey/content。 */
+export type CanvasMediaVersionMedia = Pick<
+    CanvasNodeMetadata,
+    "content" | "storageKey" | "previewContent" | "mimeType" | "bytes" | "durationMs" | "hasAudio" | "waveform" | "waveformVersion" | "naturalWidth" | "naturalHeight" | "videoPreview" | "imageRotation" | "assetId"
+>;
+
+export type CanvasMediaVersionGeneration = Pick<CanvasNodeMetadata, "prompt" | "model" | "producedModel" | "size" | "quality" | "seconds" | "references" | "taskId" | "taskDurationMs">;
+
+export type CanvasMediaVersion = {
+    id: string;
+    /** 展示为 V1、V2…，按创建顺序递增。 */
+    number: number;
+    createdAt: string;
+    source: "generate" | "upload";
+    media: CanvasMediaVersionMedia;
+    generation?: CanvasMediaVersionGeneration;
+};
+
 export type CanvasNodeMetadata = {
     /** Provenance for imported third-party workflow nodes; it is informational, not an executable skill. */
     workflowSource?: {
@@ -433,6 +451,9 @@ export type CanvasNodeMetadata = {
     mimeType?: string;
     bytes?: number;
     durationMs?: number;
+    /** Normalized waveform peak samples (0..1) for audio visualization. */
+    waveform?: number[];
+    waveformVersion?: number;
     /** Whether the video file contains an audio track when this is known. */
     hasAudio?: boolean;
     assetId?: string;
@@ -511,6 +532,15 @@ export type CanvasNodeMetadata = {
         effectKey?: string;
     };
     sessionId?: string;
+    /** 视频画质增强任务参数；重试按这里重建请求，而不是沿用源节点的生成配置。 */
+    videoEnhance?: {
+        sourceNodeId: string;
+        model: string;
+        resolution: string;
+        fps?: number;
+        bitrateLevel?: "low" | "medium" | "high";
+        bitrate?: number;
+    };
     videoEditOperation?: CanvasVideoEditOperation;
     arkPrivateAssetUpload?: string;
     videoCameraMoveId?: string;
@@ -522,6 +552,9 @@ export type CanvasNodeMetadata = {
     versionOfNodeId?: string;
     versionLabel?: string;
     versionPrimary?: boolean;
+    /** 节点内媒体版本历史；切换版本只替换媒体字段，节点 ID 与连线保持不变。 */
+    mediaVersions?: CanvasMediaVersion[];
+    currentMediaVersionId?: string;
     copiedFromNodeId?: string;
     /** Explicit editing copy; subsequent orientation tools modify this node in place. */
     imageEditSourceNodeId?: string;
@@ -530,6 +563,7 @@ export type CanvasNodeMetadata = {
     previsShotId?: string;
     previsPreviewNodeId?: string;
     previsDepthNodeId?: string;
+    previsDepthVideoNodeId?: string;
     previsNormalNodeId?: string;
     previsClayVideoNodeId?: string;
     subtitleEntries?: SrtEntry[];
