@@ -250,13 +250,32 @@ type deploymentImages struct {
 	agent   string
 }
 
+// imagePrefixFromRepository 从 repository 推导镜像名前缀，与 CI 的 image_prefix 规则保持一致。
+//
+// CI 侧（publish-images.yml）用 github.event.repository.name 做前缀，这里取 "owner/repo"
+// 的 repo 部分并转小写，两边必须同规则，否则 updater 会去拉一个不存在的镜像包。
+//
+// 历史背景：镜像名原来硬编码为 open-ai-canvas-{web,backend,yingce-agent} 且只取 owner，
+// 同一 owner 下的多条产品线（主栈 open-ai-canvas、多商户栈 duozuhu）会推到完全相同的
+// GHCR 包互相覆盖。Host Updater 按版本号选镜像，一旦拉到另一条产品线的镜像，
+// schema 门禁会拒绝启动且无法自愈——这是必须隔离的原因。
+func imagePrefixFromRepository(repository string) string {
+	parts := strings.SplitN(repository, "/", 2)
+	if len(parts) == 2 && strings.TrimSpace(parts[1]) != "" {
+		return strings.ToLower(strings.TrimSpace(parts[1]))
+	}
+	// repository 只给了 owner（配置不完整）时退回默认产品名，保持旧行为可用。
+	return "open-ai-canvas"
+}
+
 func immutableImageRefs(repository, version string) deploymentImages {
 	owner := strings.SplitN(repository, "/", 2)[0]
+	prefix := imagePrefixFromRepository(repository)
 	tag := strings.TrimPrefix(version, "v")
 	return deploymentImages{
-		backend: "ghcr.io/" + owner + "/open-ai-canvas-backend:" + tag,
-		web:     "ghcr.io/" + owner + "/open-ai-canvas-web:" + tag,
-		agent:   "ghcr.io/" + owner + "/open-ai-canvas-yingce-agent:" + tag,
+		backend: "ghcr.io/" + owner + "/" + prefix + "-backend:" + tag,
+		web:     "ghcr.io/" + owner + "/" + prefix + "-web:" + tag,
+		agent:   "ghcr.io/" + owner + "/" + prefix + "-yingce-agent:" + tag,
 	}
 }
 

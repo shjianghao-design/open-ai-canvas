@@ -1,3 +1,17 @@
+## v1.7.2-mc-r1
+
+多商户栈首个可在线更新的版本：把多商户分支（M1–M6）并入 v1.7.2 主线，并让镜像名按仓库隔离。
+
+- 代码基线对齐：多商户分支并入主线 123 个提交，保留 M1–M6 全部能力（商户入驻与站点域名、商品授权与报价、消费佣金账本与对账、商户端收益报表、代理商体系）。
+- Schema 重编号：多商户迁移从 62–67 后移到 **80–85**。原编号与主线 62–67（`drama_shot_segments`、`storage_products`、`resource_offload_jobs`、`drama_segment_mode`、`referral_center` 等）撞号，`schema_migrations` 以 version 为主键，撞号会被判定「已应用」静默跳过，商户表永远建不出来，而启动校验因 `MAX(version)` 达标照样放行，直到第一次访问商户接口才报 `relation does not exist`。`CurrentSchemaVersion` 79 → **85**。
+- 删除重复迁移定义：多商户分支原有的 59/60/61 与主线 75/76/77 是同一功能（`canvas_workflow_templates` / `_versioning` / `_catalog_metadata`），函数名与迁移名逐字一致，仅编号不同，合并时删除多商户侧。
+- 镜像名按仓库隔离：CI 的镜像前缀改为取 `github.event.repository.name`，Host Updater 的 `immutableImageRefs` 同步从 repository 推导。此前镜像名硬编码为 `open-ai-canvas-{web,backend,yingce-agent}` 且只取 owner，同一 owner 下主栈与多商户栈会推到完全相同的 GHCR 包互相覆盖；updater 按版本号选镜像，拉到另一条产品线的镜像会因 schema 门禁拒绝启动且无法自愈。现在主栈推 `open-ai-canvas-*`、多商户栈推 `duozuhu-*`，两条线彻底隔离。
+- 注册链路合并：主线推广码绑定（`BindReferral`，条件执行）与多商户商户归属（`EnsureMerchantAssignment`，失败必须中断注册）两段都保留，顺序为「先绑推广、再建归属」。
+- 代理商折扣链路完整：归属建立时同事务继承代理 VIP 档位（`inheritAgentVIPLevel`），`AdminSetUserVIPLevel` 上限放开到 4，避免「规则表有数据但用户档位为 0」导致八五折对任何用户都不生效。
+- 示例素材改用主线 WebP 版：工作区原有的 252MB PNG 旧素材替换为主线 24.9MB / 157 文件的 WebP 版，模板 JSON 一并取主线（路径指向 `.webp`）。
+- golden 快照行尾固定：`backend/internal/app/testdata/agent_tools/*.json` 在 `.gitattributes` 中固定为 LF。`core.autocrlf=true` 会把检出转成 CRLF，而 Go 的 `json.MarshalIndent` 产出 LF，导致 `TestCloudAgentToolSchemaGolden` 在 Windows 必失败、Linux CI 通过。
+- 升级注意：Schema 从 79 升到 85。本版本是多商户栈独立产品线（仓库 `duozuhu`），与主栈 `open-ai-canvas` 的 schema 编号体系不同，**不可交叉升级**。从本栈旧版（62–67 编号）升级时，需先把 `schema_migrations` 里 62–67 的商户记录改为 80–85 并同步 `checksum`，否则迁移器会以「名称/校验和不一致」拒绝启动。
+
 ## v1.7.2-topapis-r6
 
 - 修复工作流详情页预览画布的「朦胧感」：分组背板（frame 节点）此前与内容节点按数组顺序渲染，半透明灰底罩在图片/视频上，整块区域发灰、文字发虚。现在背板固定渲染在最底层（z-index 0），去掉半透明填充只留虚线边框，并对指针事件穿透——点击直接作用于内容节点。仅 Web 镜像变更。

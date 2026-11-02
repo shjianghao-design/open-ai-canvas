@@ -29,12 +29,14 @@ jobs:
       image_tag: ${{ steps.info.outputs.image_tag }}
       build_time: ${{ steps.info.outputs.build_time }}
       owner: ${{ steps.info.outputs.owner }}
+      image_prefix: ${{ steps.info.outputs.image_prefix }}
     steps:
       - uses: actions/checkout@v4
       - id: info
         name: Validate release metadata
         env:
           REPOSITORY_OWNER: ${{ github.repository_owner }}
+          REPOSITORY_NAME: ${{ github.event.repository.name }}
         shell: bash
         run: |
           version="$(tr -d '\r\n' < VERSION)"
@@ -47,6 +49,14 @@ jobs:
           # 相同提交的 main/tag/重跑使用相同时间，避免人为破坏缓存。
           echo "build_time=$(git show -s --format=%cI HEAD)" >> "$GITHUB_OUTPUT"
           echo "owner=${REPOSITORY_OWNER,,}" >> "$GITHUB_OUTPUT"
+          # 镜像名前缀取仓库名，而不是硬编码 open-ai-canvas。
+          #
+          # 原来镜像名写死为 open-ai-canvas-{web,backend,yingce-agent} 且只取 owner，
+          # 结果同一 owner 下的多个产品线仓库（主栈 open-ai-canvas 与多商户栈 duozuhu）
+          # 会推到完全相同的 GHCR 包，互相覆盖。Host Updater 按版本号选镜像，
+          # 拉到另一条产品线的镜像会让 schema 门禁直接拒绝启动，且无法自愈。
+          # 用仓库名做前缀后两条线天然隔离，无需额外配置。
+          echo "image_prefix=${REPOSITORY_NAME,,}" >> "$GITHUB_OUTPUT"
 
   # 镜像构建与质量检查并行：构建只推送不可变的 sha-<commit> 标签，不会被部署使用；
   # 可变标签（latest / 版本号）的推广在 publish 中进行，并且必须等待 checks 通过。
@@ -63,28 +73,28 @@ jobs:
       matrix:
         include:
           # Web 的构建阶段固定 BUILDPLATFORM，静态文件只编译一次。
-          - image: open-ai-canvas-web
+          - image: web
             dockerfile: Dockerfile
             arch: multi
             platforms: linux/amd64,linux/arm64
             runner: ubuntu-24.04
-          - image: open-ai-canvas-backend
+          - image: backend
             dockerfile: backend/Dockerfile
             arch: amd64
             platforms: linux/amd64
             runner: ubuntu-24.04
-          - image: open-ai-canvas-backend
+          - image: backend
             dockerfile: backend/Dockerfile
             arch: arm64
             platforms: linux/arm64
             runner: ubuntu-24.04-arm
-          - image: open-ai-canvas-yingce-agent
+          - image: yingce-agent
             dockerfile: yingce-agent/Dockerfile
             arch: multi
             platforms: linux/amd64,linux/arm64
             runner: ubuntu-24.04
     env:
-      IMAGE: ghcr.io/${{ needs.prepare.outputs.owner }}/${{ matrix.image }}
+      IMAGE: ghcr.io/${{ needs.prepare.outputs.owner }}/${{ needs.prepare.outputs.image_prefix }}-${{ matrix.image }}
     steps:
       - uses: actions/checkout@v4
       - uses: docker/setup-buildx-action@v3
@@ -146,7 +156,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        image: [open-ai-canvas-web, open-ai-canvas-backend, open-ai-canvas-yingce-agent]
+        image: [web, backend, yingce-agent]
     # 不同提交可并行编译，但同一镜像的可变标签更新必须串行。
     concurrency:
       group: image-tags-${{ matrix.image }}-${{ github.ref }}
@@ -167,10 +177,10 @@ jobs:
       - name: Promote verified digests
         env:
           GH_TOKEN: ${{ github.token }}
-          IMAGE: ghcr.io/${{ needs.prepare.outputs.owner }}/${{ matrix.image }}
+          IMAGE: ghcr.io/${{ needs.prepare.outputs.owner }}/${{ needs.prepare.outputs.image_prefix }}-${{ matrix.image }}
           VERSION_TAG: ${{ needs.prepare.outputs.image_tag }}
           DIGEST_DIR: ${{ runner.temp }}/digests
-          EXPECTED_DIGESTS: ${{ matrix.image == 'open-ai-canvas-backend' && '2' || '1' }}
+          EXPECTED_DIGESTS: ${{ matrix.image == 'backend' && '2' || '1' }}
         run: bash .github/scripts/promote-image.sh
 
   release:
