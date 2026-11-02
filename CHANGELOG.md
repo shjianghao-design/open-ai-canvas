@@ -1,3 +1,15 @@
+## v1.7.2-mc-r5
+
+修复 Release 资产下载在私有仓库下同样失效的问题，与 r4 的 compose 下载是同一类缺陷。
+
+- `downloadReleaseAsset` 直连 `github.com/<repo>/releases/download/...`，私有仓库
+  匿名一律 404，带 `Authorization` 头也不被接受。自更新（`CANVAS_UPDATER_SELF_UPDATE=true`）
+  在私有仓库下必然失败。
+- 新增 `resolveAssetAPIURL`：先按 tag 查 release 拿到 asset id，再走
+  `/releases/assets/<id>`（支持 Bearer，并 302 到带签名的临时地址）。
+- 抽出 `getAssetBytes` 统一发请求；非 200 时读掉 64KB 上限再关闭，复用连接。
+- 直链失败且未配 token 时保持原有报错语义，不改变公开仓库的行为。
+
 ## v1.7.2-mc-r4
 
 修复 updater 在私有仓库下无法拉取目标 Compose 的缺陷。r3 把三个部署配置故障修好后，

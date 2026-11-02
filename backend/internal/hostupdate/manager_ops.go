@@ -268,31 +268,124 @@ func (m *Manager) prepareUpdaterBinary(targetVersion string) (string, error) {
 	return path, nil
 }
 
+// downloadReleaseAsset 下载 Release 资产。
+//
+// github.com/<repo>/releases/download/... 对私有仓库一律 404（匿名），带
+// Authorization 头也不会被接受。因此先试直链；失败且配了 token 时，
+// 改用 API 的 asset 端点（/releases/assets/<id>，Accept: octet-stream），
+// 该端点支持 Bearer 认证，且会 302 到带签名的临时地址。
 func (m *Manager) downloadReleaseAsset(url string, limit int64) ([]byte, error) {
+	data, status, err := m.getAssetBytes(url, false, limit)
+	if err == nil && status == http.StatusOK {
+		return data, nil
+	}
+	if m.config.GitHubToken == "" || !strings.Contains(url, "github.com/") {
+		if err != nil {
+			return nil, err
+		}
+		return nil, fmt.Errorf("HTTP %d", status)
+	}
+	assetURL, lookupErr := m.resolveAssetAPIURL(url)
+	if lookupErr != nil {
+		if err != nil {
+			return nil, err
+		}
+		return nil, fmt.Errorf("HTTP %d（改用 API 也失败：%v）", status, lookupErr)
+	}
+	data, status, err = m.getAssetBytes(assetURL, true, limit)
+	if err != nil {
+		return nil, err
+	}
+	if status != http.StatusOK {
+		return nil, fmt.Errorf("HTTP %d", status)
+	}
+	return data, nil
+}
+
+// resolveAssetAPIURL 把 releases/download/<tag>/<asset> 换成 API asset 端点。
+// 需要先按 tag 查 release 拿到 asset id。
+func (m *Manager) resolveAssetAPIURL(downloadURL string) (string, error) {
+	// https://github.com/<owner>/<repo>/releases/download/<tag>/<asset>
+	trimmed := strings.TrimPrefix(downloadURL, "https://github.com/")
+	parts := strings.SplitN(trimmed, "/releases/download/", 2)
+	if len(parts) != 2 {
+		return "", errors.New("无法解析 Release 资产地址")
+	}
+	repository := parts[0]
+	rest := strings.SplitN(parts[1], "/", 2)
+	if len(rest) != 2 {
+		return "", errors.New("无法解析 Release 资产名")
+	}
+	tag, assetName := rest[0], rest[1]
+
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	defer cancel()
+	apiURL := fmt.Sprintf("https://api.github.com/repos/%s/releases/tags/%s", repository, tag)
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, apiURL, nil)
+	if err != nil {
+		return "", err
+	}
+	request.Header.Set("Accept", "application/vnd.github+json")
+	request.Header.Set("User-Agent", "open-ai-canvas-host-updater")
+	request.Header.Set("X-GitHub-Api-Version", "2022-11-28")
+	request.Header.Set("Authorization", "Bearer "+m.config.GitHubToken)
+	response, err := m.httpClient.Do(request)
+	if err != nil {
+		return "", err
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 64<<10))
+		return "", fmt.Errorf("查询 Release 返回 HTTP %d", response.StatusCode)
+	}
+	var payload struct {
+		Assets []struct {
+			ID   int64  `json:"id"`
+			Name string `json:"name"`
+		} `json:"assets"`
+	}
+	if err := json.NewDecoder(io.LimitReader(response.Body, 4<<20)).Decode(&payload); err != nil {
+		return "", err
+	}
+	for _, asset := range payload.Assets {
+		if asset.Name == assetName {
+			return fmt.Sprintf("https://api.github.com/repos/%s/releases/assets/%d", repository, asset.ID), nil
+		}
+	}
+	return "", fmt.Errorf("Release %s 中找不到资产 %s", tag, assetName)
+}
+
+// getAssetBytes 发一次 GET 取资产内容。withAuth 为 true 时按 API 端点发认证头。
+func (m *Manager) getAssetBytes(url string, withAuth bool, limit int64) ([]byte, int, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	request.Header.Set("User-Agent", "open-ai-canvas-host-updater")
+	if withAuth {
+		request.Header.Set("Accept", "application/octet-stream")
+		request.Header.Set("X-GitHub-Api-Version", "2022-11-28")
+		request.Header.Set("Authorization", "Bearer "+m.config.GitHubToken)
+	}
 	response, err := m.httpClient.Do(request)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("HTTP %d", response.StatusCode)
+		_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 64<<10))
+		return nil, response.StatusCode, nil
 	}
-	reader := io.LimitReader(response.Body, limit+1)
-	data, err := io.ReadAll(reader)
+	data, err := io.ReadAll(io.LimitReader(response.Body, limit+1))
 	if err != nil {
-		return nil, err
+		return nil, response.StatusCode, err
 	}
 	if int64(len(data)) > limit {
-		return nil, errors.New("Release 资产超过允许大小")
+		return nil, response.StatusCode, errors.New("Release 资产超过允许大小")
 	}
-	return data, nil
+	return data, response.StatusCode, nil
 }
 
 func (m *Manager) restartSelf() {
