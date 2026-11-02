@@ -1,3 +1,20 @@
+## v1.7.2-mc-r4
+
+修复 updater 在私有仓库下无法拉取目标 Compose 的缺陷。r3 把三个部署配置故障修好后，
+更新仍卡在「下载目标 Compose 返回 HTTP 404」，根因在 updater 自己的代码。
+
+- `prepareTargetCompose` 只请求 `raw.githubusercontent.com` 且**不带任何认证头**。
+  raw 域名不接受 `Authorization`，私有仓库在 raw 上一律 404——带 token 也是 404。
+  仓库私有化后，这个 404 与「文件真的不存在」完全无法区分，排查成本很高。
+- 新增 `fetchTargetCompose`：先走 raw（公开仓库免认证、响应快），失败后回落到
+  GitHub Contents API（`/repos/{repo}/contents/{path}?ref={tag}`，支持 Bearer 认证），
+  用 `Accept: application/vnd.github.raw` 直接取原始内容。
+- 抽出 `getComposeBytes` 统一发请求，两处错误信息都带上 HTTP 状态码，便于定位。
+
+注意：修复在 updater 二进制里，**新镜像不会自动替换宿主机的 updater**。
+升级到 r4 后仍需用 r4 Release 里的 `install-host-updater.sh` 重装宿主机
+`/usr/local/bin/open-ai-canvas-host-updater`，否则更新页跑的仍是旧逻辑。
+
 ## v1.7.2-mc-r3
 
 修复 mc 栈后台在线更新页的三个真实故障。r2 的镜像已经正确发布，但更新页仍报错，

@@ -87,33 +87,91 @@ func (m *Manager) currentVersion() (string, error) {
 }
 
 func (m *Manager) prepareTargetCompose(targetVersion string) (string, error) {
-	url := fmt.Sprintf("https://raw.githubusercontent.com/%s/%s/%s", m.config.Repository, targetVersion, m.config.ComposeFile)
-	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
-	defer cancel()
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	data, err := m.fetchTargetCompose(targetVersion)
 	if err != nil {
 		return "", err
-	}
-	response, err := m.httpClient.Do(request)
-	if err != nil {
-		return "", fmt.Errorf("下载目标 Compose：%w", err)
-	}
-	defer response.Body.Close()
-	if response.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("下载目标 Compose 返回 HTTP %d", response.StatusCode)
-	}
-	data, err := io.ReadAll(io.LimitReader(response.Body, 2<<20))
-	if err != nil {
-		return "", err
-	}
-	if len(data) == 0 {
-		return "", errors.New("目标 Compose 文件为空")
 	}
 	path := filepath.Join(m.config.StateDir, "compose-"+strings.TrimPrefix(targetVersion, "v")+".next.yml")
 	if err := os.WriteFile(path, data, 0o600); err != nil {
 		return "", fmt.Errorf("保存目标 Compose：%w", err)
 	}
 	return path, nil
+}
+
+// fetchTargetCompose 取目标版本的 compose 文件内容。
+//
+// 优先走 raw.githubusercontent.com，它对公开仓库免认证、响应快。但私有仓库
+// 在 raw 上一律返回 404——raw 不接受 Authorization 头，带 token 也是 404。
+// 仓库私有化后更新就卡在「下载目标 Compose 返回 HTTP 404」，而这个 404 与
+// 「文件真的不存在」完全无法区分，排查成本很高（本项目实际踩过）。
+//
+// 因此 raw 失败后回落到 GitHub Contents API（支持 Bearer 认证），
+// 用 Accept: application/vnd.github.raw 直接拿原始内容。
+// 两条路都失败才报错，并把两个状态码都带上，便于区分「仓库私有」与「文件缺失」。
+func (m *Manager) fetchTargetCompose(targetVersion string) ([]byte, error) {
+	rawURL := fmt.Sprintf("https://raw.githubusercontent.com/%s/%s/%s", m.config.Repository, targetVersion, m.config.ComposeFile)
+	data, rawStatus, rawErr := m.getComposeBytes(rawURL, false)
+	if rawErr == nil && rawStatus == http.StatusOK {
+		return data, nil
+	}
+
+	// 回落到 Contents API。ref 用 tag 名，path 是仓库内相对路径。
+	apiURL := fmt.Sprintf("https://api.github.com/repos/%s/contents/%s?ref=%s",
+		m.config.Repository, m.config.ComposeFile, targetVersion)
+	data, apiStatus, apiErr := m.getComposeBytes(apiURL, true)
+	if apiErr == nil && apiStatus == http.StatusOK {
+		return data, nil
+	}
+
+	detail := fmt.Sprintf("raw HTTP %d", rawStatus)
+	if rawErr != nil {
+		detail += "（" + rawErr.Error() + "）"
+	}
+	if apiErr != nil {
+		detail += fmt.Sprintf("；contents API 失败：%v", apiErr)
+	} else {
+		detail += fmt.Sprintf("；contents API HTTP %d", apiStatus)
+	}
+	if rawStatus == http.StatusNotFound && apiStatus == http.StatusNotFound {
+		detail += "。两条路都是 404：仓库为私有时请确认 CANVAS_UPDATER_GITHUB_TOKEN 具备 repo 权限；" +
+			"仓库公开时请确认该 tag 下确实存在 " + m.config.ComposeFile
+	}
+	return nil, fmt.Errorf("下载目标 Compose 失败：%s", detail)
+}
+
+// getComposeBytes 发一次 GET 并返回内容。withAuth 为 true 时带 Bearer token。
+func (m *Manager) getComposeBytes(url string, withAuth bool) ([]byte, int, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	defer cancel()
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return nil, 0, err
+	}
+	request.Header.Set("User-Agent", "open-ai-canvas-host-updater")
+	if withAuth {
+		request.Header.Set("Accept", "application/vnd.github.raw")
+		request.Header.Set("X-GitHub-Api-Version", "2022-11-28")
+		if m.config.GitHubToken != "" {
+			request.Header.Set("Authorization", "Bearer "+m.config.GitHubToken)
+		}
+	}
+	response, err := m.httpClient.Do(request)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 64<<10))
+		return nil, response.StatusCode, nil
+	}
+	data, err := io.ReadAll(io.LimitReader(response.Body, 2<<20))
+	if err != nil {
+		return nil, response.StatusCode, err
+	}
+	if len(data) == 0 {
+		return nil, response.StatusCode, errors.New("目标 Compose 文件为空")
+	}
+	return data, response.StatusCode, nil
 }
 
 func (m *Manager) preflight(composePath, targetVersion string) error {
