@@ -1,3 +1,17 @@
+## v1.7.2-mc-r6
+
+修复备份阶段对「复用外部数据库实例」的部署不成立的问题。
+
+- `createBackup` 硬编码 `compose exec -T postgres pg_dump`。多商户栈与主栈共用
+  一个 PG 容器，自己 compose 里没有 `postgres` 服务，更新在 backing_up 阶段
+  直接失败：`service "postgres" is not running`。
+- 新增 `CANVAS_UPDATER_DATABASE_SERVICE`：默认 `postgres`（行为不变）；
+  配成 `container:<容器名>` 时改用 `docker exec` 直接进容器，绕开 compose 的
+  服务查找。
+- 新增 `CANVAS_UPDATER_DATABASE_USER` / `CANVAS_UPDATER_DATABASE_NAME`，
+  留空仍回落到 `.env` 的 `POSTGRES_USER` / `POSTGRES_DB`。
+- 抽出 `dumpDatabase` 承载两种模式。
+
 ## v1.7.2-mc-r5
 
 修复 Release 资产下载在私有仓库下同样失效的问题，与 r4 的 compose 下载是同一类缺陷。

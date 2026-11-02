@@ -603,9 +603,9 @@ func (m *Manager) createBackup(version string) (Backup, error) {
 	if err != nil {
 		return Backup{}, err
 	}
-	postgresUser := firstNonEmpty(values["POSTGRES_USER"], "open_ai_canvas")
-	postgresDB := firstNonEmpty(values["POSTGRES_DB"], "open_ai_canvas")
-	if err := m.compose(m.composePath(), version, m.config.StepTimeout, databaseEntry, "exec", "-T", "postgres", "pg_dump", "-U", postgresUser, "-d", postgresDB, "-Fc"); err != nil {
+	postgresUser := firstNonEmpty(m.config.DatabaseUser, values["POSTGRES_USER"], "open_ai_canvas")
+	postgresDB := firstNonEmpty(m.config.DatabaseName, values["POSTGRES_DB"], "open_ai_canvas")
+	if err := m.dumpDatabase(version, postgresUser, postgresDB, databaseEntry); err != nil {
 		return Backup{}, fmt.Errorf("备份 PostgreSQL：%w", err)
 	}
 	dataEntry, err := archive.CreateHeader(&zip.FileHeader{Name: "backend-data.tar", Method: zip.Store})
@@ -637,6 +637,29 @@ func (m *Manager) createBackup(version string) (Backup, error) {
 		return Backup{}, err
 	}
 	return Backup{ID: id, Path: path, Checksum: checksum, Size: stat.Size(), CreatedAt: now, Version: version}, nil
+}
+
+// dumpDatabase 把数据库导出到 out。
+//
+// 默认走 `compose exec -T <DatabaseService> pg_dump`，这是 compose 自带 postgres
+// 服务的标准部署。但复用外部数据库实例的部署（多商户栈与主栈共用一个 PG 容器）
+// 在 compose 里没有 postgres 服务，`compose exec` 会报 `service "postgres" is
+// not running`。这类部署把 DatabaseService 配成 `container:<容器名>` 的形式，
+// 本方法改用 `docker exec` 直接进容器，绕开 compose 的服务查找。
+func (m *Manager) dumpDatabase(version, user, database string, out io.Writer) error {
+	service := m.config.DatabaseService
+	if container, ok := strings.CutPrefix(service, "container:"); ok {
+		container = strings.TrimSpace(container)
+		if container == "" {
+			return errors.New("CANVAS_UPDATER_DATABASE_SERVICE=container: 后缺少容器名")
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), m.config.StepTimeout)
+		defer cancel()
+		return m.runner.Run(ctx, "docker", []string{
+			"exec", "-i", container, "pg_dump", "-U", user, "-d", database, "-Fc",
+		}, nil, out, io.Discard)
+	}
+	return m.compose(m.composePath(), version, m.config.StepTimeout, out, "exec", "-T", service, "pg_dump", "-U", user, "-d", database, "-Fc")
 }
 
 func writeZipBytes(writer *zip.Writer, name string, data []byte) error {

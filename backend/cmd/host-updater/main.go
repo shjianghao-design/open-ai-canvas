@@ -42,6 +42,12 @@ func run(ctx context.Context) error {
 		BinaryPath:   env("CANVAS_UPDATER_BINARY_PATH", "/usr/local/bin/open-ai-canvas-host-updater"),
 		ServiceName:  env("CANVAS_UPDATER_SERVICE_NAME", "open-ai-canvas-updater.service"),
 		SelfUpdate:   envBool("CANVAS_UPDATER_SELF_UPDATE", true),
+		// 复用外部数据库实例的部署（多商户栈与主栈共用一个 PG 容器）在 compose
+		// 里没有 postgres 服务，备份阶段 `compose exec postgres` 会失败。
+		// 这类部署配成 container:<容器名>，备份改用 docker exec 直接进容器。
+		DatabaseService: strings.TrimSpace(os.Getenv("CANVAS_UPDATER_DATABASE_SERVICE")),
+		DatabaseUser:    strings.TrimSpace(os.Getenv("CANVAS_UPDATER_DATABASE_USER")),
+		DatabaseName:    strings.TrimSpace(os.Getenv("CANVAS_UPDATER_DATABASE_NAME")),
 	})
 	if err != nil {
 		return err

@@ -35,6 +35,18 @@ type Config struct {
 	BinaryPath   string
 	ServiceName  string
 	SelfUpdate   bool
+	// DatabaseService 是 compose 里跑 PostgreSQL 的服务名，备份时对它执行
+	// `compose exec -T <service> pg_dump`。默认 postgres。
+	//
+	// 复用外部数据库实例的部署（例如多商户栈与主栈共用一个 PG 容器）在
+	// compose 里没有 postgres 服务，留空会直接报 `service "postgres" is not running`。
+	// 这类部署把它设为空字符串以外的占位值不行——必须显式指定真实可 exec 的
+	// 服务名，或者用 DatabaseDumpCommand 完全接管。
+	DatabaseService string
+	// DatabaseUser / DatabaseName 备份时传给 pg_dump 的 -U / -d。
+	// 留空时回落到 .env 的 POSTGRES_USER / POSTGRES_DB，再回落到 open_ai_canvas。
+	DatabaseUser string
+	DatabaseName string
 }
 
 type commandRunner interface {
@@ -92,6 +104,10 @@ func NewManager(config Config) (*Manager, error) {
 	}
 	if config.StepTimeout <= 0 {
 		config.StepTimeout = 20 * time.Minute
+	}
+	config.DatabaseService = strings.TrimSpace(config.DatabaseService)
+	if config.DatabaseService == "" {
+		config.DatabaseService = "postgres"
 	}
 	if err := os.MkdirAll(config.StateDir, 0o700); err != nil {
 		return nil, fmt.Errorf("创建更新器状态目录：%w", err)
