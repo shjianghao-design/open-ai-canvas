@@ -1,3 +1,21 @@
+## v1.7.2-mc-r2
+
+首个 CI 全绿、镜像真正发布到 GHCR 的版本。r1 的 tag 虽然打了，但质量门禁失败，
+manifest 发布 job 被 skipped，镜像实际没推上去——mc 栈因此一直拿不到可更新版本。
+
+- 修复质量门禁：19 个多商户文件的 gofmt 结果与提交内容不一致（其中 `merchant_agent_routes.go`
+  是 Go 1.19+ 注释列表规则）；`merchant-detail-tabs.tsx` 与 `merchant-dashboard-page.tsx`
+  从 antd 引入 `Empty` 被 `no-restricted-imports` 拦下，改用项目约定的 `EmptyState`。
+- 修复迁移清单漏表（**数据丢失风险**）：`cmd/migrate-sqlite-postgres` 的迁移清单是显式列表，
+  与 `database.Models()` 不同步，13 个商户模型全部漏登记。SQLite→PostgreSQL 迁移会静默丢数据——
+  脚本跑完不报错，商户归属、转属历史、对账结果、站内信全是空的。已按外键依赖顺序补齐。
+- 修复 VIP 档位测试过时：断言 level 4 应被拒绝，但 `AgentVIPLevel = 4` 就是代理商八五折档位，
+  审核通过时由 `inheritAgentVIPLevel` 写入 `users.v_ip_level`。实现允许 0–4 是对的。
+- 修复净收益口径测试未同步：`18ec55b9` 把净收益从「售价 − 供货 − 佣金」改成
+  「实付现金 − 供货 − 佣金」（实付口径，避免把 VIP/代理折扣算成收入），
+  `merchant_m5_reports_test.go` 漏改。
+- 更新页代码仓库兜底不再显示官方仓库名 `ddcat-ai/open-ai-canvas`，改为「未配置（Host Updater 未连接）」。
+
 ## v1.7.2-mc-r1
 
 多商户栈首个可在线更新的版本：把多商户分支（M1–M6）并入 v1.7.2 主线，并让镜像名按仓库隔离。
