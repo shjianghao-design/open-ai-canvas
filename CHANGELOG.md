@@ -1,3 +1,27 @@
+## v1.7.2-mc-r3
+
+修复 mc 栈后台在线更新页的三个真实故障。r2 的镜像已经正确发布，但更新页仍报错，
+根因都不在镜像本身，而在宿主机的部署配置与仓库缺文件。
+
+- 新增 `docker-compose.mc.yml`：updater 更新时按 `CANVAS_UPDATER_COMPOSE_FILE`
+  从仓库 raw 拉目标 compose，mc 栈配置指向这个文件名，但仓库里从来没有过它，
+  更新在 preflight 阶段直接报「下载目标 Compose 返回 HTTP 404」。
+- `image` 改为 `${CANVAS_*_IMAGE}` 变量引用：updater 通过 `writeComposeEnvOverride`
+  用临时 env 覆盖镜像，硬编码 `image: open-ai-canvas-mc-backend:1.6.8.14-mc6`
+  会让覆盖完全失效——更新跑完仍是旧镜像，页面却显示成功。
+- 新增 `migrate` 服务：updater 迁移阶段执行 `compose run --rm migrate`，
+  mc 栈原本没有这个服务，更新会在迁移步骤失败。`CANVAS_AUTO_MIGRATE` 是 false，
+  后端启动不自动迁移，这一步是必需的。
+
+配套的宿主机修复（不在此仓库，记录备查）：
+
+- `/opt/mc-v1/.env` 补 `CANVAS_IMAGE_TAG` / `CANVAS_BACKEND_IMAGE` / `CANVAS_WEB_IMAGE`。
+  updater 的 `currentVersion()` 读 `CANVAS_IMAGE_TAG`，为空或 `latest` 就报
+  「CANVAS_IMAGE_TAG 必须固定为发布版本，不能使用 latest」，更新页显示「未识别」。
+- mc 库 `schema_migrations` 的 58–67 与主线撞号（多商户分支早期占用 62–67），
+  新程序启动时 `validateMigrationRecord` 会因名称不一致拒绝启动。已按主线定义
+  重写 58–79 并把商户迁移顺延到 80–85。
+
 ## v1.7.2-mc-r2
 
 首个 CI 全绿、镜像真正发布到 GHCR 的版本。r1 的 tag 虽然打了，但质量门禁失败，
