@@ -67,16 +67,16 @@ func TestValidateSubdomainFormat(t *testing.T) {
 		{"abcde1", true},
 		{"a-b-c-d", true},
 		{"ab12cd", true},
-		{"abcd", false},          // 4 位，低于下限
+		{"abcd", false},                  // 4 位，低于下限
 		{"a23456789012345678901", false}, // 21 位，超上限
-		{"-abcde", false},        // 连字符开头
-		{"abcde-", false},        // 连字符结尾
-		{"ab--cde", false},       // 连续连字符
-		{"ABCDE", false},         // 大写（应先归一，不归一即非法）
-		{"ab_cde", false},        // 下划线
-		{"ab.cde", false},        // 点
-		{"12345", false},         // 纯数字
-		{"abc de", false},        // 空格
+		{"-abcde", false},                // 连字符开头
+		{"abcde-", false},                // 连字符结尾
+		{"ab--cde", false},               // 连续连字符
+		{"ABCDE", false},                 // 大写（应先归一，不归一即非法）
+		{"ab_cde", false},                // 下划线
+		{"ab.cde", false},                // 点
+		{"12345", false},                 // 纯数字
+		{"abc de", false},                // 空格
 	}
 	for _, tc := range cases {
 		err := ValidateSubdomainFormat(tc.sub)

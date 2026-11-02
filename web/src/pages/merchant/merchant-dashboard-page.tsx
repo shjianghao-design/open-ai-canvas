@@ -1,5 +1,7 @@
-import { Alert, Button, Card, Descriptions, Empty, Input, Space, Table, Tabs, Tag, message } from "antd";
+import { Alert, Button, Card, Descriptions, Input, Space, Table, Tabs, Tag, message } from "antd";
 import { useCallback, useEffect, useState } from "react";
+
+import { EmptyState } from "@/components/ui/product/empty-state";
 
 // M5：商户后台（收益 / 佣金 / 客户）。
 //
@@ -174,7 +176,7 @@ function RevenuePane() {
     }, []);
 
     if (loading) return <Card loading />;
-    if (!summary) return <Empty description="暂无收益数据" />;
+    if (!summary) return <EmptyState description="暂无收益数据" />;
 
     return (
         <Card

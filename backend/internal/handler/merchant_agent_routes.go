@@ -16,24 +16,27 @@ import (
 // 代理商体系路由。
 //
 // 用户侧前缀 /api/agent（需登录）：
-//   GET    /agent/status          我的代理状态（申请进度 / 已是代理 / 可申请）
-//   POST   /agent/applications    提交代理申请
-//   DELETE /agent/applications/:id 撤回待审申请
-//   GET    /agent/subdomain/check 子域名可用性预检
+//
+//	GET    /agent/status          我的代理状态（申请进度 / 已是代理 / 可申请）
+//	POST   /agent/applications    提交代理申请
+//	DELETE /agent/applications/:id 撤回待审申请
+//	GET    /agent/subdomain/check 子域名可用性预检
 //
 // 平台管理侧前缀 /api/admin/merchant-applications（需平台管理员）：
-//   GET  /                      申请单分页
-//   POST /:id/approve           审核通过
-//   POST /:id/reject            审核拒绝
-//   GET  /reserved-subdomains   保留词列表
-//   POST /reserved-subdomains   新增保留词
-//   DELETE /reserved-subdomains/:word 删除保留词
+//
+//	GET  /                      申请单分页
+//	POST /:id/approve           审核通过
+//	POST /:id/reject            审核拒绝
+//	GET  /reserved-subdomains   保留词列表
+//	POST /reserved-subdomains   新增保留词
+//	DELETE /reserved-subdomains/:word 删除保留词
 //
 // 站内信前缀 /api/notifications（需登录）：
-//   GET  /                分页
-//   GET  /unread-count    未读数
-//   POST /:id/read        单条已读
-//   POST /read-all        全部已读
+//
+//	GET  /                分页
+//	GET  /unread-count    未读数
+//	POST /:id/read        单条已读
+//	POST /read-all        全部已读
 func RegisterMerchantAgentRoutes(api *gin.RouterGroup, svc *service.Service) {
 	// —— 用户侧 ——
 	agent := api.Group("/agent")

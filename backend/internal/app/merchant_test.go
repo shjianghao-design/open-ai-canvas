@@ -144,12 +144,12 @@ func TestRequireMerchantAdminCrossMerchantDenied(t *testing.T) {
 
 func TestNormalizeSiteHost(t *testing.T) {
 	cases := map[string]string{
-		"a.example.com:8443":  "a.example.com",
-		"  B.Example.COM  ":   "b.example.com",
-		"[::1]:8080":          "[::1]",
-		"::1":                 "::1", // 裸 IPv6 不误去
-		"shop.example.com.":   "shop.example.com",
-		"":                    "",
+		"a.example.com:8443": "a.example.com",
+		"  B.Example.COM  ":  "b.example.com",
+		"[::1]:8080":         "[::1]",
+		"::1":                "::1", // 裸 IPv6 不误去
+		"shop.example.com.":  "shop.example.com",
+		"":                   "",
 	}
 	for input, want := range cases {
 		if got := NormalizeSiteHost(input); got != want {

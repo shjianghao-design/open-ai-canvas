@@ -20,11 +20,11 @@ import (
 // 供货价由平台写入；售价 < 供货价拒绝（D4 未确认前不允许负收益配置）。
 
 var (
-	ErrMerchantNotActiveOffer  = BadAuthRequest("商户已停用，不能新增或修改报价")
-	ErrOfferBelowSupply        = BadAuthRequest("售价不能低于供货价")
-	ErrProductNotGranted       = BadAuthRequest("商品未授权给该商户")
-	ErrProductDisabledForSale  = BadAuthRequest("商品已下架，不可购买")
-	ErrSupplyPriceNotSet       = BadAuthRequest("平台尚未为该商品配置供货价")
+	ErrMerchantNotActiveOffer = BadAuthRequest("商户已停用，不能新增或修改报价")
+	ErrOfferBelowSupply       = BadAuthRequest("售价不能低于供货价")
+	ErrProductNotGranted      = BadAuthRequest("商品未授权给该商户")
+	ErrProductDisabledForSale = BadAuthRequest("商品已下架，不可购买")
+	ErrSupplyPriceNotSet      = BadAuthRequest("平台尚未为该商品配置供货价")
 )
 
 // AdminGrantProduct 平台管理员授权商品给商户（或更新授权状态）。
@@ -122,9 +122,9 @@ func (s *Service) AdminMerchantOffers(actor *model.User, merchantID string) ([]m
 
 // MerchantOfferInput 商户侧报价请求。
 type MerchantOfferInput struct {
-	ChannelModelID         string `json:"channelModelId"`
-	SalePriceMicrocredits  int64  `json:"salePriceMicrocredits"`
-	Enabled                bool   `json:"enabled"`
+	ChannelModelID        string `json:"channelModelId"`
+	SalePriceMicrocredits int64  `json:"salePriceMicrocredits"`
+	Enabled               bool   `json:"enabled"`
 }
 
 // MerchantSetOffer 商户 owner/manager 设置自己商户的标准售价。

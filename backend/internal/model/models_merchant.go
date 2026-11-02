@@ -18,20 +18,20 @@ func merchantIDAssign(id *string) error {
 
 // 商户（平台自营 + 入驻商户）。平台自营商户在迁移中固定创建，ID 由迁移回填。
 type Merchant struct {
-	ID          string          `json:"id" gorm:"primaryKey;size:36"`
-	Name        string          `json:"name" gorm:"size:120"`
-	Slug        string          `json:"slug" gorm:"size:60;uniqueIndex"`
-	Kind        MerchantKind    `json:"kind" gorm:"size:16;index"` // platform_self / resident
-	Status      MerchantStatus  `json:"status" gorm:"size:16;index"`
-	Note        string          `json:"note,omitempty" gorm:"size:500"`
+	ID           string         `json:"id" gorm:"primaryKey;size:36"`
+	Name         string         `json:"name" gorm:"size:120"`
+	Slug         string         `json:"slug" gorm:"size:60;uniqueIndex"`
+	Kind         MerchantKind   `json:"kind" gorm:"size:16;index"` // platform_self / resident
+	Status       MerchantStatus `json:"status" gorm:"size:16;index"`
+	Note         string         `json:"note,omitempty" gorm:"size:500"`
 	SettingsJSON string         `json:"-" gorm:"type:text"`
 	// M4：佣金费率（万分比，500=5%），平台管理员按商户配置；0 = 不计佣。
 	// 语义：佣金 = 客户实际支付现金部分 × CommissionBps ÷ 10000（B 方案：售价比例）。
-	CommissionBps int64         `json:"commissionBps" gorm:"not null;default:0"`
+	CommissionBps int64 `json:"commissionBps" gorm:"not null;default:0"`
 	// 代理商体系：true = 由代理商申请审核通过创建；平台自营与手工创建的入驻商户为 false。
-	IsAgent     bool            `json:"isAgent" gorm:"not null;default:false;index"`
-	CreatedAt   time.Time       `json:"createdAt"`
-	UpdatedAt   time.Time       `json:"updatedAt"`
+	IsAgent   bool      `json:"isAgent" gorm:"not null;default:false;index"`
+	CreatedAt time.Time `json:"createdAt"`
+	UpdatedAt time.Time `json:"updatedAt"`
 }
 
 type MerchantKind string
@@ -54,14 +54,14 @@ const (
 // 允许多个商户登记同一域名，而 MerchantSiteByDomain 用 First 取第一条，
 // 命中哪条取决于物理顺序，子域名体系下会导致归属随机。v67 迁移已收敛历史重复数据。
 type MerchantSite struct {
-	ID          string          `json:"id" gorm:"primaryKey;size:36"`
-	MerchantID  string          `json:"merchantId" gorm:"size:36;index"`
-	Domain      string          `json:"domain" gorm:"size:200;uniqueIndex:idx_merchant_site_domain_global"` // 小写、去端口
-	Status      MerchantSiteStatus `json:"status" gorm:"size:16;index"`
-	VerifiedAt  *time.Time      `json:"verifiedAt,omitempty"`
-	BrandJSON   string          `json:"-" gorm:"type:text"` // 品牌配置（名称/logo/主题），按站点覆盖
-	CreatedAt   time.Time       `json:"createdAt"`
-	UpdatedAt   time.Time       `json:"updatedAt"`
+	ID         string             `json:"id" gorm:"primaryKey;size:36"`
+	MerchantID string             `json:"merchantId" gorm:"size:36;index"`
+	Domain     string             `json:"domain" gorm:"size:200;uniqueIndex:idx_merchant_site_domain_global"` // 小写、去端口
+	Status     MerchantSiteStatus `json:"status" gorm:"size:16;index"`
+	VerifiedAt *time.Time         `json:"verifiedAt,omitempty"`
+	BrandJSON  string             `json:"-" gorm:"type:text"` // 品牌配置（名称/logo/主题），按站点覆盖
+	CreatedAt  time.Time          `json:"createdAt"`
+	UpdatedAt  time.Time          `json:"updatedAt"`
 }
 
 type MerchantSiteStatus string
@@ -74,13 +74,13 @@ const (
 
 // 商户成员与权限。UserID 全局唯一，一个用户可属多个商户，角色按商户隔离。
 type MerchantMember struct {
-	ID         string    `json:"id" gorm:"primaryKey;size:36"`
-	MerchantID string    `json:"merchantId" gorm:"uniqueIndex:idx_merchant_member_unique,priority:1;size:36"`
-	UserID     string    `json:"userId" gorm:"uniqueIndex:idx_merchant_member_unique,priority:2;size:36;index"`
-	Role       MerchantMemberRole `json:"role" gorm:"size:16"` // owner / manager
+	ID         string               `json:"id" gorm:"primaryKey;size:36"`
+	MerchantID string               `json:"merchantId" gorm:"uniqueIndex:idx_merchant_member_unique,priority:1;size:36"`
+	UserID     string               `json:"userId" gorm:"uniqueIndex:idx_merchant_member_unique,priority:2;size:36;index"`
+	Role       MerchantMemberRole   `json:"role" gorm:"size:16"` // owner / manager
 	Status     MerchantMemberStatus `json:"status" gorm:"size:16;index"`
-	CreatedAt  time.Time `json:"createdAt"`
-	UpdatedAt  time.Time `json:"updatedAt"`
+	CreatedAt  time.Time            `json:"createdAt"`
+	UpdatedAt  time.Time            `json:"updatedAt"`
 }
 
 type MerchantMemberRole string
@@ -107,7 +107,7 @@ type MerchantVIPRule struct {
 	ID            string    `json:"id" gorm:"primaryKey;size:36"`
 	MerchantID    string    `json:"merchantId" gorm:"index;size:36"`
 	Version       int64     `json:"version"`
-	Level         int       `json:"level"` // 1/2/3/4；档位含义由平台配置，4 = 代理商八五折档
+	Level         int       `json:"level"`         // 1/2/3/4；档位含义由平台配置，4 = 代理商八五折档
 	CommissionBps int64     `json:"commissionBps"` // 折扣率，万分比（8500 = 八五折）；0 表示该档未定义
 	EffectiveFrom time.Time `json:"effectiveFrom"`
 	CreatedBy     string    `json:"createdBy" gorm:"size:36;index"`
@@ -120,25 +120,25 @@ type UserMerchantAssignment struct {
 	UserID       string    `json:"userId" gorm:"primaryKey;size:36"`
 	MerchantID   string    `json:"merchantId" gorm:"index;size:36"`
 	SourceSiteID string    `json:"sourceSiteId,omitempty" gorm:"size:36"` // 注册来源站点
-	Version      int64     `json:"version"` // 乐观锁：转属与下单并发校验
+	Version      int64     `json:"version"`                               // 乐观锁：转属与下单并发校验
 	AssignedAt   time.Time `json:"assignedAt"`
 	UpdatedAt    time.Time `json:"updatedAt"`
 }
 
 // 归属历史。仅平台管理员转属；转属不改历史账，历史订单按各自快照结算。
 type MerchantAssignmentHistory struct {
-	ID          string     `json:"id" gorm:"primaryKey;size:36"`
-	UserID      string     `json:"userId" gorm:"index:idx_merchant_assign_history_user,priority:1;size:36"`
-	FromMerchantID string  `json:"fromMerchantId,omitempty" gorm:"size:36"`
-	ToMerchantID   string  `json:"toMerchantId" gorm:"index;size:36"`
-	ActorUserID string     `json:"actorUserId" gorm:"size:36;index"`
-	Reason      string     `json:"reason,omitempty" gorm:"size:500"`
-	EffectiveAt time.Time  `json:"effectiveAt"`
-	CreatedAt   time.Time  `json:"createdAt"`
+	ID             string    `json:"id" gorm:"primaryKey;size:36"`
+	UserID         string    `json:"userId" gorm:"index:idx_merchant_assign_history_user,priority:1;size:36"`
+	FromMerchantID string    `json:"fromMerchantId,omitempty" gorm:"size:36"`
+	ToMerchantID   string    `json:"toMerchantId" gorm:"index;size:36"`
+	ActorUserID    string    `json:"actorUserId" gorm:"size:36;index"`
+	Reason         string    `json:"reason,omitempty" gorm:"size:500"`
+	EffectiveAt    time.Time `json:"effectiveAt"`
+	CreatedAt      time.Time `json:"createdAt"`
 }
 
-func (m *Merchant) BeforeCreate(tx *gorm.DB) error          { return merchantIDAssign(&m.ID) }
-func (s *MerchantSite) BeforeCreate(tx *gorm.DB) error      { return merchantIDAssign(&s.ID) }
-func (mem *MerchantMember) BeforeCreate(tx *gorm.DB) error  { return merchantIDAssign(&mem.ID) }
-func (v *MerchantVIPRule) BeforeCreate(tx *gorm.DB) error   { return merchantIDAssign(&v.ID) }
+func (m *Merchant) BeforeCreate(tx *gorm.DB) error                  { return merchantIDAssign(&m.ID) }
+func (s *MerchantSite) BeforeCreate(tx *gorm.DB) error              { return merchantIDAssign(&s.ID) }
+func (mem *MerchantMember) BeforeCreate(tx *gorm.DB) error          { return merchantIDAssign(&mem.ID) }
+func (v *MerchantVIPRule) BeforeCreate(tx *gorm.DB) error           { return merchantIDAssign(&v.ID) }
 func (h *MerchantAssignmentHistory) BeforeCreate(tx *gorm.DB) error { return merchantIDAssign(&h.ID) }

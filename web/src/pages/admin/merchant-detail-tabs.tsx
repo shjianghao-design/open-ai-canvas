@@ -1,5 +1,7 @@
-import { Button, Card, Descriptions, Empty, Input, Modal, Select, Space, Table, Tag, message } from "antd";
+import { Button, Card, Descriptions, Input, Modal, Select, Space, Table, Tag, message } from "antd";
 import { useCallback, useEffect, useState } from "react";
+
+import { EmptyState } from "@/components/ui/product/empty-state";
 
 // M5：管理端商户详情 Tab 组件集。
 // 费率 / VIP / 订单佣金追踪 / 对账扫描 / 审计轨迹。
@@ -407,7 +409,7 @@ export function OrderTraceModal({ orderId, api, onClose }: { orderId: string; ap
                     </Card>
                     <Card size="small" title={`② 扣款流水（${trace.creditEntries.length} 条）`}>
                         {trace.creditEntries.length === 0 ? (
-                            <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="无扣款流水" />
+                            <EmptyState size="compact" description="无扣款流水" />
                         ) : (
                             <Table
                                 rowKey="id"
@@ -425,7 +427,7 @@ export function OrderTraceModal({ orderId, api, onClose }: { orderId: string; ap
                     </Card>
                     <Card size="small" title={`③ 佣金与冲正（${trace.commissions.length} 条）`}>
                         {trace.commissions.length === 0 ? (
-                            <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="无佣金记录" />
+                            <EmptyState size="compact" description="无佣金记录" />
                         ) : (
                             <Table<MerchantCommissionLedger>
                                 rowKey="id"
@@ -444,7 +446,7 @@ export function OrderTraceModal({ orderId, api, onClose }: { orderId: string; ap
                     </Card>
                     <Card size="small" title={`④ 审计轨迹（${trace.auditEvents.length} 条）`}>
                         {trace.auditEvents.length === 0 ? (
-                            <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="无审计事件" />
+                            <EmptyState size="compact" description="无审计事件" />
                         ) : (
                             <Table<AuditEvent>
                                 rowKey="id"
@@ -685,7 +687,7 @@ export function AssignmentHistoryList({ userId, api }: { userId: string; api: Ap
     }, [api, userId]);
 
     if (loading) return <div style={{ color: "#888" }}>加载转属历史…</div>;
-    if (items.length === 0) return <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="无转属历史" />;
+    if (items.length === 0) return <EmptyState size="compact" description="无转属历史" />;
     return (
         <Table<AssignmentHistory>
             rowKey="id"

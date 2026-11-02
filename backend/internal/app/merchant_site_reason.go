@@ -3,9 +3,9 @@ package app
 import (
 	"errors"
 
+	"gorm.io/gorm"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
-	"gorm.io/gorm"
 )
 
 // 站点回退原因判定（M2 整改 B1 审计要求）。

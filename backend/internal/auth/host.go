@@ -42,13 +42,13 @@ func (nopHost) EncryptSecret(value string) (string, error) {
 func (nopHost) DecryptSecret(value string) (string, error) {
 	return value, nil
 }
-func (nopHost) SettingsEncryptionKey() ([]byte, error) { return nil, nil }
-func (nopHost) BrandName() string                      { return DefaultBrandName }
-func (nopHost) PublicBaseURL() string                  { return "" }
-func (nopHost) EnsureSignupBonus(string) error         { return nil }
+func (nopHost) SettingsEncryptionKey() ([]byte, error)        { return nil, nil }
+func (nopHost) BrandName() string                             { return DefaultBrandName }
+func (nopHost) PublicBaseURL() string                         { return "" }
+func (nopHost) EnsureSignupBonus(string) error                { return nil }
 func (nopHost) EnsureMerchantAssignment(string, string) error { return nil }
 func (nopHost) BindReferral(string, string)                   {}
-func (nopHost) RecordActivity(string, string, int)     {}
+func (nopHost) RecordActivity(string, string, int)            {}
 func (nopHost) AllowRequest(context.Context, string, int, time.Duration) (bool, error) {
 	return true, nil
 }

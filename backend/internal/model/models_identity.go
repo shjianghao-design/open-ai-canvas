@@ -19,13 +19,13 @@ type User struct {
 	// 一期仅平台管理员手工指定，不做自动升级。
 	// 注意：GORM 默认命名策略把 VIPLevel 映射成 v_ip_level，生产库列名就是 v_ip_level，
 	// finance.go / merchant_commission_admin.go 都按这个列名直接写 SQL，不能改成 vip_level。
-	VIPLevel        int        `json:"vipLevel" gorm:"not null;default:0"`
+	VIPLevel int `json:"vipLevel" gorm:"not null;default:0"`
 	// 推广人标记（主线推广中心）。与商户体系无关，各自独立。
-	IsPromoter      bool       `json:"isPromoter" gorm:"not null;default:false;index"`
-	PasswordHash    string     `json:"-"`
-	LastLoginAt     *time.Time `json:"lastLoginAt"`
-	CreatedAt       time.Time  `json:"createdAt"`
-	UpdatedAt       time.Time  `json:"updatedAt"`
+	IsPromoter   bool       `json:"isPromoter" gorm:"not null;default:false;index"`
+	PasswordHash string     `json:"-"`
+	LastLoginAt  *time.Time `json:"lastLoginAt"`
+	CreatedAt    time.Time  `json:"createdAt"`
+	UpdatedAt    time.Time  `json:"updatedAt"`
 }
 
 type AuthSession struct {
@@ -50,21 +50,21 @@ type UserIdentity struct {
 }
 
 type OAuthState struct {
-	ReauthUserID    string     `json:"-" gorm:"size:36"`
-	ReauthSessionID string     `json:"-" gorm:"size:36"`
-	ID              string     `json:"id" gorm:"primaryKey;size:36"`
-	Provider        string     `json:"provider" gorm:"index;size:32"`
-	StateHash       string     `json:"-" gorm:"uniqueIndex;size:64"`
-	CodeVerifier    string     `json:"-" gorm:"size:160"`
-	NextPath        string     `json:"nextPath"`
-	AcceptedTerms   bool       `json:"acceptedTerms" gorm:"not null;default:false"`
+	ReauthUserID    string `json:"-" gorm:"size:36"`
+	ReauthSessionID string `json:"-" gorm:"size:36"`
+	ID              string `json:"id" gorm:"primaryKey;size:36"`
+	Provider        string `json:"provider" gorm:"index;size:32"`
+	StateHash       string `json:"-" gorm:"uniqueIndex;size:64"`
+	CodeVerifier    string `json:"-" gorm:"size:160"`
+	NextPath        string `json:"nextPath"`
+	AcceptedTerms   bool   `json:"acceptedTerms" gorm:"not null;default:false"`
 	// 代理商体系：发起 OAuth 时命中的商户站点。回调建号时据此把新用户
 	// 归属到该站点所属商户（而不是无条件 platform-self）。
 	// 为空表示从平台主域发起，按原逻辑归属平台自营。
-	SourceSiteID string `json:"sourceSiteId,omitempty" gorm:"size:36;index"`
-	ExpiresAt       time.Time  `json:"expiresAt" gorm:"index"`
-	UsedAt          *time.Time `json:"usedAt" gorm:"index"`
-	CreatedAt       time.Time  `json:"createdAt"`
+	SourceSiteID string     `json:"sourceSiteId,omitempty" gorm:"size:36;index"`
+	ExpiresAt    time.Time  `json:"expiresAt" gorm:"index"`
+	UsedAt       *time.Time `json:"usedAt" gorm:"index"`
+	CreatedAt    time.Time  `json:"createdAt"`
 }
 
 type EmailVerificationCode struct {

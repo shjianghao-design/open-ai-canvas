@@ -265,7 +265,7 @@ func TestM5MerchantOrderTraceCrossTenantForbidden(t *testing.T) {
 	if err := f.db.Create(&model.BillingOrder{
 		ID: "order-yi-trace", UserID: "u-1", IdempotencyKey: "idem-yi-trace",
 		OwnerMerchantID: f.yi.ID, Status: model.BillingStatusSettled,
-		ActualAmountMicrocredits: 5_000_000,
+		ActualAmountMicrocredits:        5_000_000,
 		MerchantSupplyPriceMicrocredits: 80_000_000, MerchantSalePriceMicrocredits: 100_000_000,
 		MerchantVIPBps: 10000,
 	}).Error; err != nil {
@@ -286,7 +286,7 @@ func TestM5MerchantOrderTraceOwnOrderOK(t *testing.T) {
 	order := &model.BillingOrder{
 		ID: "order-jia-trace", UserID: "u-1", IdempotencyKey: "idem-jia-trace",
 		OwnerMerchantID: f.jia.ID, Status: model.BillingStatusSettled,
-		ActualAmountMicrocredits: 5_000_000,
+		ActualAmountMicrocredits:        5_000_000,
 		MerchantSupplyPriceMicrocredits: 80_000_000, MerchantSalePriceMicrocredits: 100_000_000,
 		MerchantVIPBps: 10000,
 	}

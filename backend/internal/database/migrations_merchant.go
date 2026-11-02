@@ -35,11 +35,11 @@ func migrateMerchantTenancyBase(db *gorm.DB) error {
 			return fmt.Errorf("查询平台自营商户：%w", err)
 		}
 		platform = model.Merchant{
-			Name: "平台自营",
-			Slug: PlatformSelfMerchantSlug,
-			Kind: model.MerchantKindPlatformSelf,
+			Name:   "平台自营",
+			Slug:   PlatformSelfMerchantSlug,
+			Kind:   model.MerchantKindPlatformSelf,
 			Status: model.MerchantStatusActive,
-			Note: "迁移 v62 创建：承载升级前全部存量客户归属",
+			Note:   "迁移 v62 创建：承载升级前全部存量客户归属",
 		}
 		if err := db.Create(&platform).Error; err != nil {
 			return fmt.Errorf("创建平台自营商户：%w", err)

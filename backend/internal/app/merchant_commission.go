@@ -36,9 +36,9 @@ type CommissionInput struct {
 
 // CommissionResult 佣金计算输出。
 type CommissionResult struct {
-	BonusUsedMicrocredits  int64
-	CashUsedMicrocredits   int64
-	CommissionMicrocredits int64
+	BonusUsedMicrocredits   int64
+	CashUsedMicrocredits    int64
+	CommissionMicrocredits  int64
 	PlatformNetMicrocredits int64
 }
 

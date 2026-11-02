@@ -239,12 +239,12 @@ func (s *Service) ApproveMerchantApplication(ctx context.Context, actor *model.U
 	app.GrantedVIPBps = AgentVIPBps
 
 	merchant := &model.Merchant{
-		Name:     app.ApplicantName,
-		Slug:     s.uniqueAgentSlug(sub),
-		Kind:     model.MerchantKindResident,
-		Status:   model.MerchantStatusActive,
-		IsAgent:  true,
-		Note:     fmt.Sprintf("代理商申请 %s 审核通过", app.ID),
+		Name:    app.ApplicantName,
+		Slug:    s.uniqueAgentSlug(sub),
+		Kind:    model.MerchantKindResident,
+		Status:  model.MerchantStatusActive,
+		IsAgent: true,
+		Note:    fmt.Sprintf("代理商申请 %s 审核通过", app.ID),
 		// 平台抽成：代理商走差价模式，平台不再从代理的订单里抽成（抽成会让
 		// 代理利润被二次切分，与「赚差价」的约定冲突）。供货价才是平台收入来源。
 		CommissionBps: 0,

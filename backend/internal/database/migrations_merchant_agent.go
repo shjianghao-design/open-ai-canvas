@@ -12,11 +12,11 @@ import (
 
 // migrateMerchantAgent v66：代理商体系。
 //
-// 1. 建三张表：merchant_applications（申请单）、merchant_reserved_subdomains（子域名保留词）、
-//    user_notifications（用户级站内信）；
-// 2. merchants 补 is_agent 列（AutoMigrate 只加列，既有商户默认 false）；
-// 3. oauth_states 补 source_site_id 列，OAuth 回调建号时用于归属到来源站点所属商户；
-// 4. 为所有商户补 VIP level 4 = 8500（八五折）规则。
+//  1. 建三张表：merchant_applications（申请单）、merchant_reserved_subdomains（子域名保留词）、
+//     user_notifications（用户级站内信）；
+//  2. merchants 补 is_agent 列（AutoMigrate 只加列，既有商户默认 false）；
+//  3. oauth_states 补 source_site_id 列，OAuth 回调建号时用于归属到来源站点所属商户；
+//  4. 为所有商户补 VIP level 4 = 8500（八五折）规则。
 //
 // 第 4 点是必做：v63 的 vipBps map 只有 {1:9000, 2:8000, 3:7000}，且 v63 已应用、
 // checksum 已固化，不能回改。代理商八五折档必须由本迁移补。补法与 v63 一致：

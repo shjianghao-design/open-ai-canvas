@@ -66,8 +66,8 @@ func seedSettledOrder(t *testing.T, db *gorm.DB, orderID string, merchantID stri
 		ChannelID: "ch-1", ChannelModelID: "cm-1", Model: "m-1", Capability: "image",
 		Scene: "test", BillingMode: "fixed_request", Quantity: 1,
 		UnitPriceMicrocredits: actual, AmountMicrocredits: actual,
-		ActualAmountMicrocredits: actual,
-		OwnerMerchantID:          merchantID,
+		ActualAmountMicrocredits:        actual,
+		OwnerMerchantID:                 merchantID,
 		MerchantSupplyPriceMicrocredits: 80_000_000,
 		MerchantSalePriceMicrocredits:   100_000_000,
 		MerchantVIPBps:                  10000,
@@ -133,7 +133,7 @@ func TestComputeCommissionEdge(t *testing.T) {
 		t.Fatalf("zero rate should be 0 commission, got %d", r.CommissionMicrocredits)
 	}
 	// 溢出：cash 接近 int64 上限 × 大费率。
-	if _, err := ComputeCommission(CommissionInput{ActualAmountMicrocredits: 1<<62, BonusBalanceMicrocredits: 0, CommissionBps: 9_999, SalePriceMicrocredits: 1<<62, SupplyPriceMicrocredits: 0}); err == nil {
+	if _, err := ComputeCommission(CommissionInput{ActualAmountMicrocredits: 1 << 62, BonusBalanceMicrocredits: 0, CommissionBps: 9_999, SalePriceMicrocredits: 1 << 62, SupplyPriceMicrocredits: 0}); err == nil {
 		t.Fatal("overflow should be rejected")
 	}
 }

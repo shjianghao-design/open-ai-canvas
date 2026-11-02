@@ -10,10 +10,10 @@ import (
 )
 
 // migrateMerchantProductOffering M3：商品授权与商户报价。
-// 1. 建商户商品授权、商户报价表；
-// 2. BillingOrder 补商户报价快照与 D2 归因列（AutoMigrate 只加列，历史订单保持零值）；
-// 3. 平台自营与既有入驻商户的 VIP1/2/3 规则初始化：0.9X/0.8X/0.7X → 9000/8000/7000 万分比
-//    （CommissionBps 语义 = 相对商户标准售价的折扣率；实际消费金额 = 标准售价 × bps ÷ 10000）。
+//  1. 建商户商品授权、商户报价表；
+//  2. BillingOrder 补商户报价快照与 D2 归因列（AutoMigrate 只加列，历史订单保持零值）；
+//  3. 平台自营与既有入驻商户的 VIP1/2/3 规则初始化：0.9X/0.8X/0.7X → 9000/8000/7000 万分比
+//     （CommissionBps 语义 = 相对商户标准售价的折扣率；实际消费金额 = 标准售价 × bps ÷ 10000）。
 func migrateMerchantProductOffering(db *gorm.DB) error {
 	if err := db.AutoMigrate(
 		&model.MerchantProductGrant{},
