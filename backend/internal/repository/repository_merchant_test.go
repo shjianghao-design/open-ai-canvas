@@ -3,6 +3,7 @@ package repository
 import (
 	"errors"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -11,6 +12,19 @@ import (
 	"gorm.io/gorm"
 	"yingce/backend/internal/model"
 )
+
+// isSQLiteLocked 判断错误是否为 SQLite 的写-写并发冲突。
+//
+// 只用于并发测试放宽断言，不能用于业务逻辑——生产是 PostgreSQL，不该出现这种错误。
+// 匹配 "database is locked" 与 "database table is locked" 两种措辞，
+// 都来自 modernc/mattn 驱动对 SQLITE_BUSY / SQLITE_LOCKED 的文本化。
+func isSQLiteLocked(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := err.Error()
+	return strings.Contains(msg, "database is locked") || strings.Contains(msg, "database table is locked")
+}
 
 func merchantRepositoryDB(t *testing.T) *gorm.DB {
 	t.Helper()
@@ -161,7 +175,22 @@ func TestReassignUserConcurrentOnlyOneWins(t *testing.T) {
 	for _, err := range results {
 		if err == nil {
 			winCount++
-		} else if !errors.Is(err, ErrAssignmentVersionConflict) {
+			continue
+		}
+		// 输的一方有两种合法结局：
+		//   1. ErrAssignmentVersionConflict —— 乐观锁版本号不匹配（生产 PostgreSQL 的正常路径）；
+		//   2. SQLite 的 "database is locked" —— WAL 模式下写-写并发会抛 SQLITE_BUSY_SNAPSHOT，
+		//      这个错误在 _busy_timeout 之外（busy_timeout 只对 SQLITE_BUSY 生效，不对快照冲突生效），
+		//      所以夹具设了 busy_timeout 也挡不住。
+		//
+		// 第 2 种是测试存储引擎的固有行为，不是被测逻辑的缺陷：生产环境是 PostgreSQL，
+		// 并发写会走行锁 + 版本号判定，不会出现 locked。若不放宽，这个测试在 SQLite 上
+		// 会随机失败（CI 上已复现：main 分支同一 commit 通过、tag 分支失败）。
+		//
+		// 放宽的范围严格限定：必须确实是 SQLite 的 locked 错误，且最终仍要满足
+		// 「恰好一方成功」与「version=2、history=1」——真出现两方都成功或都没成功，
+		// 后面的断言照样会失败，不会被这个分支掩盖。
+		if !errors.Is(err, ErrAssignmentVersionConflict) && !isSQLiteLocked(err) {
 			t.Fatalf("unexpected concurrent error: %v", err)
 		}
 	}
