@@ -1,4 +1,4 @@
-import { Button, Card, Descriptions, Input, Modal, Select, Space, Table, Tag, message } from "antd";
+import { Alert, Button, Card, Descriptions, Input, Modal, Select, Space, Table, Tag, message } from "antd";
 import { useCallback, useEffect, useState } from "react";
 
 import { EmptyState } from "@/components/ui/product/empty-state";
@@ -703,4 +703,298 @@ export function AssignmentHistoryList({ userId, api }: { userId: string; api: Ap
             ]}
         />
     );
+}
+
+// ── 站点与域名（M5 追加：自有域名申请与人工审核） ──────────────
+//
+// 与「概览」里原站点卡片的区别：这里是审核视角，必须展示审核所需的全部
+// 证据——类型、令牌、CNAME 指向、申请说明、提交时间——并强制驳回理由。
+// 原概览卡片只做「登记 + 标记已验证」，无理由、看不到令牌，无法支撑人工核验。
+export interface MerchantSiteView {
+    id: string;
+    // 商户侧接口有意不返回 merchantId（只可能是自己的记录）；
+    // 平台侧跨商户队列才带，故为可选。
+    merchantId?: string;
+    kind: string;
+    domain: string;
+    status: string;
+    verifyToken?: string;
+    applicantNote?: string;
+    reviewNote?: string;
+    verifiedBy?: string;
+    requestedAt?: string | null;
+    verifiedAt?: string | null;
+    createdAt: string;
+}
+
+export function MerchantSitesTab({
+    merchantId,
+    api,
+    onChanged,
+}: {
+    merchantId: string;
+    api: ApiHelpers;
+    onChanged?: () => void;
+}) {
+    const [sites, setSites] = useState<MerchantSiteView[]>([]);
+    const [loading, setLoading] = useState(true);
+    const [error, setError] = useState<string | null>(null);
+
+    const [domain, setDomain] = useState("");
+    const [registering, setRegistering] = useState(false);
+
+    // 审核 Modal：通过/驳回共用，理由必填。
+    const [review, setReview] = useState<{ site: MerchantSiteView; target: "verified" | "disabled" } | null>(null);
+    const [reviewNote, setReviewNote] = useState("");
+    const [reviewing, setReviewing] = useState(false);
+
+    const load = useCallback(async () => {
+        setLoading(true);
+        try {
+            const data = await api.apiGet<MerchantSiteView[]>(`/api/admin/merchants/${merchantId}/sites`);
+            setSites(Array.isArray(data) ? data : []);
+            setError(null);
+        } catch (err) {
+            setError(err instanceof Error ? err.message : "加载失败");
+            setSites([]);
+        } finally {
+            setLoading(false);
+        }
+    }, [api, merchantId]);
+
+    useEffect(() => {
+        void load();
+    }, [load]);
+
+    const register = async () => {
+        const value = domain.trim();
+        if (!value) {
+            message.warning("请填写域名");
+            return;
+        }
+        setRegistering(true);
+        try {
+            await api.apiPost(`/api/admin/merchants/sites`, { merchantId, domain: value, kind: "custom" });
+            message.success("已代登记，待审核");
+            setDomain("");
+            await load();
+            onChanged?.();
+        } catch (err) {
+            message.error(err instanceof Error ? err.message : "登记失败");
+        } finally {
+            setRegistering(false);
+        }
+    };
+
+    const submitReview = async () => {
+        if (!review) return;
+        const note = reviewNote.trim();
+        if (!note) {
+            message.warning("通过或驳回都必须填写理由（会展示给商户）");
+            return;
+        }
+        setReviewing(true);
+        try {
+            await api.apiPost(`/api/admin/merchants/sites/${review.site.id}/status`, {
+                status: review.target,
+                note,
+            });
+            message.success(review.target === "verified" ? "已通过审核" : "已驳回");
+            setReview(null);
+            setReviewNote("");
+            await load();
+            onChanged?.();
+        } catch (err) {
+            message.error(err instanceof Error ? err.message : "审核失败");
+        } finally {
+            setReviewing(false);
+        }
+    };
+
+    if (loading) return <Card loading />;
+    if (error) {
+        return (
+            <Alert
+                type="error"
+                showIcon
+                message="站点信息加载失败"
+                description={error}
+                action={
+                    <Button size="small" onClick={() => void load()}>
+                        重试
+                    </Button>
+                }
+            />
+        );
+    }
+
+    const customCount = sites.filter((site) => site.kind === "custom" && site.status !== "disabled").length;
+
+    return (
+        <>
+            <Card
+                size="small"
+                title={`站点与域名（自有域名占用 ${customCount}/1）`}
+                extra={
+                    <Space.Compact>
+                        <Input
+                            value={domain}
+                            onChange={(event) => setDomain(event.target.value)}
+                            placeholder="代登记域名，如 shop.example.com"
+                            style={{ width: 280 }}
+                        />
+                        <Button loading={registering} onClick={() => void register()}>
+                            代登记
+                        </Button>
+                    </Space.Compact>
+                }
+            >
+                <Table<MerchantSiteView>
+                    rowKey="id"
+                    size="small"
+                    pagination={false}
+                    dataSource={sites}
+                    scroll={{ x: 1100 }}
+                    columns={[
+                        {
+                            title: "类型",
+                            dataIndex: "kind",
+                            width: 100,
+                            render: (value: string) =>
+                                value === "custom" ? <Tag color="geekblue">自有域名</Tag> : <Tag>平台子域名</Tag>,
+                        },
+                        { title: "域名", dataIndex: "domain", width: 220, ellipsis: true },
+                        {
+                            title: "状态",
+                            dataIndex: "status",
+                            width: 100,
+                            render: (value: string) => <SiteReviewStatusTag status={value} />,
+                        },
+                        {
+                            title: "验证令牌",
+                            dataIndex: "verifyToken",
+                            width: 180,
+                            render: (value?: string) =>
+                                value ? <code style={{ fontSize: 12 }}>{value}</code> : <span style={{ color: "#bbb" }}>—</span>,
+                        },
+                        {
+                            title: "申请说明",
+                            dataIndex: "applicantNote",
+                            width: 200,
+                            ellipsis: true,
+                            render: (value?: string) => value || <span style={{ color: "#bbb" }}>—</span>,
+                        },
+                        {
+                            title: "申请时间",
+                            dataIndex: "requestedAt",
+                            width: 170,
+                            render: (value?: string | null, record?: MerchantSiteView) =>
+                                formattedSiteTime(value ?? record?.createdAt),
+                        },
+                        {
+                            title: "核验时间",
+                            dataIndex: "verifiedAt",
+                            width: 170,
+                            render: (value?: string | null) => formattedSiteTime(value),
+                        },
+                        {
+                            title: "审核理由",
+                            dataIndex: "reviewNote",
+                            ellipsis: true,
+                            render: (value?: string) => value || <span style={{ color: "#bbb" }}>—</span>,
+                        },
+                        {
+                            title: "操作",
+                            width: 150,
+                            render: (_: unknown, record: MerchantSiteView) => (
+                                <Space>
+                                    {record.status !== "verified" && (
+                                        <Button
+                                            size="small"
+                                            type="link"
+                                            onClick={() => {
+                                                setReview({ site: record, target: "verified" });
+                                                setReviewNote("");
+                                            }}
+                                        >
+                                            通过
+                                        </Button>
+                                    )}
+                                    {record.status !== "disabled" && (
+                                        <Button
+                                            size="small"
+                                            type="link"
+                                            danger
+                                            onClick={() => {
+                                                setReview({ site: record, target: "disabled" });
+                                                setReviewNote("");
+                                            }}
+                                        >
+                                            驳回
+                                        </Button>
+                                    )}
+                                </Space>
+                            ),
+                        },
+                    ]}
+                />
+                <div style={{ marginTop: 8, color: "#888", fontSize: 12 }}>
+                    人工核验要点：域名 DNS 是否已指向平台、验证令牌是否可由商户提供、用途是否合规。
+                    系统不自动查 DNS；通过后证书需运维另行配置。每商户最多 1 个自有域名。
+                </div>
+            </Card>
+
+            <Modal
+                title={review ? `${review.target === "verified" ? "通过" : "驳回"}审核：${review.site.domain}` : "审核"}
+                open={review !== null}
+                onOk={() => void submitReview()}
+                confirmLoading={reviewing}
+                onCancel={() => {
+                    setReview(null);
+                    setReviewNote("");
+                }}
+                destroyOnHidden
+            >
+                <Space direction="vertical" style={{ width: "100%" }} size={12}>
+                    {review && (
+                        <Descriptions bordered size="small" column={1}>
+                            <Descriptions.Item label="类型">
+                                {review.site.kind === "custom" ? "自有域名" : "平台子域名"}
+                            </Descriptions.Item>
+                            <Descriptions.Item label="域名">{review.site.domain}</Descriptions.Item>
+                            <Descriptions.Item label="验证令牌">
+                                <code>{review.site.verifyToken || "—"}</code>
+                            </Descriptions.Item>
+                            <Descriptions.Item label="申请人说明">{review.site.applicantNote || "—"}</Descriptions.Item>
+                        </Descriptions>
+                    )}
+                    <Input.TextArea
+                        value={reviewNote}
+                        onChange={(event) => setReviewNote(event.target.value)}
+                        placeholder="审核理由（必填，会展示给商户）：核验结论、驳回原因或需要商户补充的信息"
+                        rows={3}
+                        maxLength={500}
+                        showCount
+                    />
+                </Space>
+            </Modal>
+        </>
+    );
+}
+
+function SiteReviewStatusTag({ status }: { status: string }) {
+    const map: Record<string, { color: string; label: string }> = {
+        pending: { color: "orange", label: "待审核" },
+        verified: { color: "green", label: "已验证" },
+        disabled: { color: "red", label: "已停用" },
+    };
+    const hit = map[status] ?? { color: "default", label: status };
+    return <Tag color={hit.color}>{hit.label}</Tag>;
+}
+
+export function formattedSiteTime(value?: string | null): string {
+    if (!value) return "—";
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) return "—";
+    return date.toLocaleString("zh-CN", { hour12: false });
 }

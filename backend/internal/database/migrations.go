@@ -16,9 +16,9 @@ import (
 
 // CurrentSchemaVersion 是程序支持的最高 schema 版本。
 //
-// 85 = 主线 79 + 多商户 6 个迁移（80-85）。启动时要求 MAX(version) 恰好等于本值：
+// 86 = 主线 79 + 多商户 7 个迁移（80-86）。启动时要求 MAX(version) 恰好等于本值：
 // 低于它说明迁移没跑完，高于它说明库里是更新版本的程序写的，两者都拒绝启动。
-const CurrentSchemaVersion int64 = 85
+const CurrentSchemaVersion int64 = 86
 
 const baselineSchemaChecksum = "sha256:open-ai-canvas-schema-v1-20260830"
 const schemaMigrationAppliedAtIndexChecksum = "sha256:schema-migrations-applied-at-index-v2-20260830"
@@ -301,7 +301,7 @@ var schemaMigrations = []migration{
 	// 保护管理员改动不会再覆盖，模板详情会一直指向已不存在的 .png 而整片空白。
 	// 这里只做机械的路径改写，不改动任何提示词、参数或布局。
 	{version: 79, name: "canvas_workflow_sample_assets_webp", checksum: "sha256:canvas-workflow-sample-assets-webp-v79-20261028", apply: migrateCanvasWorkflowSampleAssetsToWebP},
-	// 以下 6 个是多商户栈（mc）专属迁移。
+	// 以下 7 个是多商户栈（mc）专属迁移。
 	//
 	// 版本号从 80 起：多商户分支最初占用 62-67，与主线 62-67（drama_* / storage_products /
 	// resource_offload_jobs / drama_segment_mode / referral_center）撞号。撞号的后果不是
@@ -315,6 +315,7 @@ var schemaMigrations = []migration{
 	{version: 83, name: "merchant_reconciliation_result", checksum: "sha256:merchant-reconciliation-result-v83-20261102", apply: migrateMerchantReconciliation},
 	{version: 84, name: "merchant_agent_program", checksum: "sha256:merchant-agent-program-v84-20261102", apply: migrateMerchantAgent},
 	{version: 85, name: "merchant_site_domain_global", checksum: "sha256:merchant-site-domain-global-v85-20261102", apply: migrateMerchantSiteDomainGlobal},
+	{version: 86, name: "merchant_site_custom_domain", checksum: "sha256:merchant-site-custom-domain-v86-20261104", apply: migrateMerchantSiteCustomDomain},
 }
 
 // canvasWorkflowSamplePNGRef 匹配内置模板里指向示例素材的 PNG 静态路径。

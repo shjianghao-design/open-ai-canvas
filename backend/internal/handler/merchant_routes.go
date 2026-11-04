@@ -169,4 +169,7 @@ func RegisterMerchantRoutes(r *gin.RouterGroup, svc *service.Service) {
 
 	// M5：商户导出自身佣金流水（隔离：商户 ID 只来自 Host 解析）。
 	registerMerchantSelfExportRoutes(g, svc)
+
+	// M5 追加：商户站点与自有域名（申请 / 列表 / 撤销）。
+	registerMerchantSiteRoutes(g, svc)
 }

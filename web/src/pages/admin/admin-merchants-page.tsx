@@ -1,4 +1,4 @@
-import { Button, Card, Form, Input, Modal, Popconfirm, Select, Space, Table, Tabs, Tag, message } from "antd";
+import { Alert, Button, Card, Form, Input, Modal, Popconfirm, Select, Space, Table, Tabs, Tag, message } from "antd";
 import { useCallback, useEffect, useState } from "react";
 
 import { AdminPageFrame } from "./components/admin-shell";
@@ -7,7 +7,10 @@ import {
     MerchantAuditTab,
     MerchantCommissionTab,
     MerchantRateTab,
+    MerchantSitesTab,
     ReconciliationTab,
+    formattedSiteTime,
+    type MerchantSiteView,
 } from "./merchant-detail-tabs";
 
 // M2 最小商户管理页：商户列表 + 新建 + 详情（域名/成员/客户/转属）。
@@ -21,13 +24,6 @@ interface Merchant {
     status: string;
     note?: string;
     commissionBps?: number;
-}
-
-interface MerchantSite {
-    id: string;
-    domain: string;
-    status: string;
-    verifiedAt?: string | null;
 }
 
 interface MerchantMember {
@@ -44,29 +40,29 @@ interface CustomerAssignment {
     assignedAt: string;
 }
 
-async function apiGet<T>(url: string): Promise<T> {
-    const res = await fetch(url, { credentials: "include" });
+// 后端错误响应体是 {code, data:null, msg, reason?}，文案字段叫 msg 不是 message。
+// 只读 message 会把「驳回必须填理由」这类业务提示全部吞成「请求失败（400）」，
+// 审核人拿不到可操作的错误原因，因此 msg 优先、message 兜底。
+async function request<T>(url: string, init?: RequestInit): Promise<T> {
+    const res = await fetch(url, { credentials: "include", ...init });
+    const body = await res.json().catch(() => ({}));
     if (!res.ok) {
-        const body = await res.json().catch(() => ({}));
-        throw new Error(body.message || `请求失败（${res.status}）`);
+        const text = body.msg || body.message || "请求失败";
+        throw new Error(`${text}（${res.status}）`);
     }
-    const body = await res.json();
     return body.data as T;
 }
 
+async function apiGet<T>(url: string): Promise<T> {
+    return request<T>(url);
+}
+
 async function apiPost<T>(url: string, payload: unknown): Promise<T> {
-    const res = await fetch(url, {
+    return request<T>(url, {
         method: "POST",
-        credentials: "include",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
     });
-    if (!res.ok) {
-        const body = await res.json().catch(() => ({}));
-        throw new Error(body.message || `请求失败（${res.status}）`);
-    }
-    const body = await res.json();
-    return body.data as T;
 }
 
 const statusTag = (status: string) => {
@@ -91,6 +87,7 @@ export function AdminMerchantsPage() {
     const [loading, setLoading] = useState(false);
     const [createOpen, setCreateOpen] = useState(false);
     const [detail, setDetail] = useState<Merchant | null>(null);
+    const [queueOpen, setQueueOpen] = useState(false);
     const [createForm] = Form.useForm();
 
     const load = useCallback(async (targetPage: number) => {
@@ -111,9 +108,9 @@ export function AdminMerchantsPage() {
         void load(1);
     }, [load]);
 
-    const openDetail = async (merchant: Merchant) => {
+    const openDetail = async (merchantId: string) => {
         try {
-            const fresh = await apiGet<Merchant>(`/api/admin/merchants/${merchant.id}`);
+            const fresh = await apiGet<Merchant>(`/api/admin/merchants/${merchantId}`);
             setDetail(fresh);
         } catch (err) {
             message.error(err instanceof Error ? err.message : "加载失败");
@@ -149,9 +146,12 @@ export function AdminMerchantsPage() {
             title="商户管理"
             description="平台自营与入驻商户；站点域名、成员与客户归属在详情内管理"
             actions={
-                <Button type="primary" onClick={() => setCreateOpen(true)}>
-                    新建商户
-                </Button>
+                <Space>
+                    <Button onClick={() => setQueueOpen(true)}>域名审核队列</Button>
+                    <Button type="primary" onClick={() => setCreateOpen(true)}>
+                        新建商户
+                    </Button>
+                </Space>
             }
         >
             <Table<Merchant>
@@ -168,7 +168,7 @@ export function AdminMerchantsPage() {
                         title: "操作",
                         render: (_, record) => (
                             <Space>
-                                <Button size="small" onClick={() => void openDetail(record)}>
+                                <Button size="small" onClick={() => void openDetail(record.id)}>
                                     详情
                                 </Button>
                                 {record.kind !== "platform_self" && (
@@ -197,28 +197,165 @@ export function AdminMerchantsPage() {
                 </Form>
             </Modal>
             {detail && <MerchantDetailModal merchant={detail} onClose={() => setDetail(null)} />}
+            {queueOpen && (
+                <SiteReviewQueueModal
+                    onClose={() => setQueueOpen(false)}
+                    onOpenMerchant={(merchantId) => {
+                        setQueueOpen(false);
+                        void openDetail(merchantId);
+                    }}
+                />
+            )}
         </AdminPageFrame>
     );
 }
 
+// ── 域名审核队列（只列待审自有域名） ──────────────────────────
+//
+// 为什么单独做队列而不是只靠商户详情里的页签：商户详情必须知道商户 ID 才能进去，
+// 待审域名散在几十个商户里，审核人无法知道该点开哪一个。队列反查商户名并
+// 提供跳转，把「谁在等审核」变成一屏可见。
+//
+// 队列本身不做审核动作：审核需要理由输入 + 令牌/说明核验上下文，详情页签里
+// 已经完整具备，两处实现必然产生行为分叉，因此队列只负责发现与跳转。
+interface QueueRow extends MerchantSiteView {
+    merchantName: string;
+    merchantSlug: string;
+}
+
+function SiteReviewQueueModal({
+    onClose,
+    onOpenMerchant,
+}: {
+    onClose: () => void;
+    onOpenMerchant: (merchantId: string) => void;
+}) {
+    const [rows, setRows] = useState<QueueRow[]>([]);
+    const [total, setTotal] = useState(0);
+    const [loading, setLoading] = useState(true);
+    const [error, setError] = useState<string | null>(null);
+
+    const load = useCallback(async () => {
+        setLoading(true);
+        try {
+            // 只看 kind=custom：子域名由平台自动下发，没有待审状态，
+            // 不加这个条件会把所有平台子域名也拉回来。
+            const data = await apiGet<{ items: QueueRow[]; total: number }>(
+                "/api/admin/merchant-sites?kind=custom&status=pending&limit=100",
+            );
+            setRows(Array.isArray(data.items) ? data.items : []);
+            setTotal(data.total ?? 0);
+            setError(null);
+        } catch (err) {
+            setError(err instanceof Error ? err.message : "加载失败");
+            setRows([]);
+        } finally {
+            setLoading(false);
+        }
+    }, []);
+
+    useEffect(() => {
+        void load();
+    }, [load]);
+
+    return (
+        <Modal
+            title={`域名审核队列（待审 ${total} 个）`}
+            open
+            onCancel={onClose}
+            footer={null}
+            width={1000}
+            destroyOnHidden
+        >
+            {error ? (
+                <Alert
+                    type="error"
+                    showIcon
+                    message="审核队列加载失败"
+                    description={error}
+                    action={
+                        <Button size="small" onClick={() => void load()}>
+                            重试
+                        </Button>
+                    }
+                />
+            ) : (
+                <Table<QueueRow>
+                    rowKey="id"
+                    size="small"
+                    loading={loading}
+                    dataSource={rows}
+                    pagination={false}
+                    scroll={{ x: 900 }}
+                    locale={{ emptyText: "当前没有待审核的自有域名申请" }}
+                    columns={[
+                        {
+                            title: "商户",
+                            width: 220,
+                            render: (_, record) => (
+                                <Space direction="vertical" size={0}>
+                                    <span>{record.merchantName || "—"}</span>
+                                    <span style={{ color: "#999", fontSize: 12 }}>{record.merchantSlug}</span>
+                                </Space>
+                            ),
+                        },
+                        { title: "域名", dataIndex: "domain", width: 220, ellipsis: true },
+                        {
+                            title: "验证令牌",
+                            dataIndex: "verifyToken",
+                            width: 180,
+                            render: (value?: string) =>
+                                value ? <code style={{ fontSize: 12 }}>{value}</code> : <span style={{ color: "#bbb" }}>—</span>,
+                        },
+                        {
+                            title: "申请说明",
+                            dataIndex: "applicantNote",
+                            ellipsis: true,
+                            render: (value?: string) => value || <span style={{ color: "#bbb" }}>—</span>,
+                        },
+                        {
+                            title: "提交时间",
+                            dataIndex: "requestedAt",
+                            width: 170,
+                            render: (value: string | null | undefined, record) => formattedSiteTime(value ?? record.createdAt),
+                        },
+                        {
+                            title: "操作",
+                            width: 110,
+                            render: (_, record) => (
+                                <Button
+                                    size="small"
+                                    type="link"
+                                    disabled={!record.merchantId}
+                                    onClick={() => record.merchantId && onOpenMerchant(record.merchantId)}
+                                >
+                                    查看商户
+                                </Button>
+                            ),
+                        },
+                    ]}
+                />
+            )}
+        </Modal>
+    );
+}
+
 function MerchantDetailModal({ merchant, onClose }: { merchant: Merchant; onClose: () => void }) {
-    const [sites, setSites] = useState<MerchantSite[]>([]);
     const [members, setMembers] = useState<MerchantMember[]>([]);
     const [customers, setCustomers] = useState<CustomerAssignment[]>([]);
     const [allMerchants, setAllMerchants] = useState<Merchant[]>([]);
-    const [domain, setDomain] = useState("");
     const [reassign, setReassign] = useState<{ userId: string; version: number; currentMerchantId?: string; toMerchantId?: string } | null>(null);
     const [reassignReason, setReassignReason] = useState("");
 
+    // 站点列表已迁到「站点与域名」页签（MerchantSitesTab 自行加载），
+    // 概览不再重复拉取——同一份数据两处维护必然出现状态不一致。
     const loadAll = useCallback(async () => {
         try {
-            const [siteList, memberList, customerPage, merchantPage] = await Promise.all([
-                apiGet<MerchantSite[]>(`/api/admin/merchants/${merchant.id}/sites`),
+            const [memberList, customerPage, merchantPage] = await Promise.all([
                 apiGet<MerchantMember[]>(`/api/admin/merchants/${merchant.id}/members`),
                 apiGet<{ items: CustomerAssignment[] }>(`/api/admin/merchants/${merchant.id}/customers?limit=50`),
                 apiGet<{ items: Merchant[] }>(`/api/admin/merchants?limit=200`),
             ]);
-            setSites(siteList);
             setMembers(memberList);
             setCustomers(customerPage.items);
             setAllMerchants(merchantPage.items);
@@ -230,31 +367,6 @@ function MerchantDetailModal({ merchant, onClose }: { merchant: Merchant; onClos
     useEffect(() => {
         void loadAll();
     }, [loadAll]);
-
-    const registerSite = async () => {
-        if (!domain.trim()) {
-            message.warning("请输入域名");
-            return;
-        }
-        try {
-            await apiPost("/api/admin/merchants/sites", { merchantId: merchant.id, domain });
-            message.success("域名已登记（待验证）");
-            setDomain("");
-            void loadAll();
-        } catch (err) {
-            message.error(err instanceof Error ? err.message : "登记失败");
-        }
-    };
-
-    const setSiteStatus = async (site: MerchantSite, status: string) => {
-        try {
-            await apiPost(`/api/admin/merchants/sites/${site.id}/status`, { status });
-            message.success("站点状态已更新");
-            void loadAll();
-        } catch (err) {
-            message.error(err instanceof Error ? err.message : "操作失败");
-        }
-    };
 
     const submitReassign = async () => {
         if (!reassign || !reassign.toMerchantId) {
@@ -289,39 +401,6 @@ function MerchantDetailModal({ merchant, onClose }: { merchant: Merchant; onClos
                         label: "概览",
                         children: (
                             <>
-            <Card size="small" title="站点域名" style={{ marginBottom: 12 }}>
-                <Space.Compact style={{ width: "100%", marginBottom: 8 }}>
-                    <Input value={domain} onChange={(e) => setDomain(e.target.value)} placeholder="shop.example.com" />
-                    <Button onClick={() => void registerSite()}>登记</Button>
-                </Space.Compact>
-                <Table<MerchantSite>
-                    rowKey="id"
-                    size="small"
-                    pagination={false}
-                    dataSource={sites}
-                    columns={[
-                        { title: "域名", dataIndex: "domain" },
-                        { title: "状态", dataIndex: "status", render: (v: string) => statusTag(v) },
-                        {
-                            title: "操作",
-                            render: (_, record) => (
-                                <Space>
-                                    {record.status !== "verified" && (
-                                        <Button size="small" type="link" onClick={() => void setSiteStatus(record, "verified")}>
-                                            标记已验证
-                                        </Button>
-                                    )}
-                                    {record.status !== "disabled" && (
-                                        <Button size="small" type="link" danger onClick={() => void setSiteStatus(record, "disabled")}>
-                                            停用
-                                        </Button>
-                                    )}
-                                </Space>
-                            ),
-                        },
-                    ]}
-                />
-            </Card>
             <Card size="small" title="成员" style={{ marginBottom: 12 }}>
                 <Table<MerchantMember>
                     rowKey="id"
@@ -368,6 +447,13 @@ function MerchantDetailModal({ merchant, onClose }: { merchant: Merchant; onClos
                 />
             </Card>
                             </>
+                        ),
+                    },
+                    {
+                        key: "sites",
+                        label: "站点与域名",
+                        children: (
+                            <MerchantSitesTab merchantId={merchant.id} api={api} onChanged={() => void loadAll()} />
                         ),
                     },
                     {

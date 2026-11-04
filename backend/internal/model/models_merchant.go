@@ -58,10 +58,24 @@ type MerchantSite struct {
 	MerchantID string             `json:"merchantId" gorm:"size:36;index"`
 	Domain     string             `json:"domain" gorm:"size:200;uniqueIndex:idx_merchant_site_domain_global"` // 小写、去端口
 	Status     MerchantSiteStatus `json:"status" gorm:"size:16;index"`
-	VerifiedAt *time.Time         `json:"verifiedAt,omitempty"`
-	BrandJSON  string             `json:"-" gorm:"type:text"` // 品牌配置（名称/logo/主题），按站点覆盖
-	CreatedAt  time.Time          `json:"createdAt"`
-	UpdatedAt  time.Time          `json:"updatedAt"`
+	// Kind 站点来源：subdomain=平台下发子域名（平台自有域，直接 verified）；
+	// custom=商户自有域名（商户申请，必须管理员人工核验后才 verified）。
+	Kind MerchantSiteKind `json:"kind" gorm:"size:16;not null;default:subdomain;index"`
+	// VerifyToken 自有域名归属验证令牌（32 位随机 hex）。管理员线下核对
+	// DNS 时对照，商户侧可读、平台审核队列可见。
+	VerifyToken string `json:"verifyToken,omitempty" gorm:"size:64"`
+	// ApplicantNote 商户提交申请时的用途说明。
+	ApplicantNote string `json:"applicantNote,omitempty" gorm:"type:text"`
+	// ReviewNote 管理员审核结论/驳回理由。通过或驳回时必填，商户侧可见。
+	ReviewNote string `json:"reviewNote,omitempty" gorm:"type:text"`
+	// VerifiedBy 核验人 UserID（通过/驳回动作的执行者）。
+	VerifiedBy string `json:"verifiedBy,omitempty" gorm:"size:36"`
+	// RequestedAt 商户提交申请时间；管理员代登记时等于创建时间。
+	RequestedAt *time.Time `json:"requestedAt,omitempty"`
+	VerifiedAt  *time.Time `json:"verifiedAt,omitempty"`
+	BrandJSON   string     `json:"-" gorm:"type:text"` // 品牌配置（名称/logo/主题），按站点覆盖
+	CreatedAt   time.Time  `json:"createdAt"`
+	UpdatedAt   time.Time  `json:"updatedAt"`
 }
 
 type MerchantSiteStatus string
@@ -71,6 +85,21 @@ const (
 	MerchantSiteVerified MerchantSiteStatus = "verified"
 	MerchantSiteDisabled MerchantSiteStatus = "disabled"
 )
+
+type MerchantSiteKind string
+
+const (
+	// MerchantSiteKindSubdomain 平台子域名：由平台通配符证书与隧道承载，
+	// 创建即 verified，不存在第三方 DNS 验证环节。
+	MerchantSiteKindSubdomain MerchantSiteKind = "subdomain"
+	// MerchantSiteKindCustom 商户自有域名：必须管理员人工核验后放行。
+	MerchantSiteKindCustom MerchantSiteKind = "custom"
+)
+
+// IsValid 判断 Kind 是否为已知取值（迁移回填与入参校验共用）。
+func (k MerchantSiteKind) IsValid() bool {
+	return k == MerchantSiteKindSubdomain || k == MerchantSiteKindCustom
+}
 
 // 商户成员与权限。UserID 全局唯一，一个用户可属多个商户，角色按商户隔离。
 type MerchantMember struct {

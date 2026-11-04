@@ -29,6 +29,8 @@ func RegisterCanvasAPI(api *gin.RouterGroup, svc *service.Service) {
 	RegisterFinanceRoutes(api, svc)
 	RegisterMerchantAdminRoutes(api, svc)
 	RegisterMerchantRoutes(api, svc)
+	// M5 追加：跨商户站点审核队列（/api/admin/merchant-sites）。
+	registerMerchantSiteAdminQueueRoutes(api, svc)
 	RegisterMerchantAgentRoutes(api, svc)
 	RegisterSiteRoutes(api, svc)
 	RegisterCreationRoutes(api, svc)

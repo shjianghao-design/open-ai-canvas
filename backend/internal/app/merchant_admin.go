@@ -1,7 +1,9 @@
 package app
 
 import (
+	"errors"
 	"strings"
+	"time"
 
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
@@ -115,6 +117,11 @@ func (s *Service) AdminSetMerchantStatus(actor *model.User, merchantID string, s
 type RegisterSiteRequest struct {
 	MerchantID string `json:"merchantId"`
 	Domain     string `json:"domain"`
+	// Kind 站点类型，默认 custom（管理员代登记的都是商户真实域名）。
+	// 显式传 subdomain 时按平台自有域处理、不占自有域名配额。
+	Kind string `json:"kind"`
+	// Note 管理员代登记时的说明（可选）。审核理由另走审核接口。
+	Note string `json:"note"`
 }
 
 func (s *Service) AdminRegisterSite(actor *model.User, req RegisterSiteRequest) (*model.MerchantSite, error) {
@@ -128,44 +135,47 @@ func (s *Service) AdminRegisterSite(actor *model.User, req RegisterSiteRequest) 
 	if domain == "" || !strings.Contains(domain, ".") {
 		return nil, BadAuthRequest("请提供有效域名")
 	}
+	kind := model.MerchantSiteKind(strings.TrimSpace(req.Kind))
+	if kind == "" {
+		kind = model.MerchantSiteKindCustom
+	}
+	if !kind.IsValid() {
+		return nil, BadAuthRequest("站点类型仅允许 subdomain/custom")
+	}
+	// 配额与商户自助申请同口径：管理员代登记不能成为绕过 1 个上限的口子。
+	if kind == model.MerchantSiteKindCustom {
+		if err := s.adminRegisterSiteQuotaCheck(req.MerchantID); err != nil {
+			return nil, err
+		}
+	}
 	site := &model.MerchantSite{
-		ID:         kernel.NewID(),
-		MerchantID: req.MerchantID,
-		Domain:     domain,
-		Status:     model.MerchantSitePending,
+		ID:            kernel.NewID(),
+		MerchantID:    req.MerchantID,
+		Domain:        domain,
+		Kind:          kind,
+		Status:        model.MerchantSitePending,
+		ApplicantNote: truncateRunes(strings.TrimSpace(req.Note), 500),
 	}
-	if err := s.repo.CreateMerchantSite(site); err != nil {
-		return nil, err
+	if kind == model.MerchantSiteKindCustom {
+		now := time.Now()
+		site.RequestedAt = &now
 	}
-	if err := s.appendAdminAudit(actor, "merchant.site.register", "merchant_site", site.ID, "登记站点域名", map[string]any{"domain": domain, "merchantId": req.MerchantID}); err != nil {
-		return nil, err
+	// 自有域名走事务内配额复核（防并发），子域名走普通插入（无配额）。
+	var err error
+	if kind == model.MerchantSiteKindCustom {
+		err = s.repo.CreateCustomMerchantSite(site)
+	} else {
+		err = s.repo.CreateMerchantSite(site)
 	}
-	return site, nil
-}
-
-func (s *Service) AdminSetSiteStatus(actor *model.User, siteID string, status string) (*model.MerchantSite, error) {
-	if err := s.RequirePlatformAdminForMerchant(actor); err != nil {
-		return nil, err
-	}
-	var target model.MerchantSiteStatus
-	switch status {
-	case "pending":
-		target = model.MerchantSitePending
-	case "verified":
-		target = model.MerchantSiteVerified
-	case "disabled":
-		target = model.MerchantSiteDisabled
-	default:
-		return nil, BadAuthRequest("站点状态仅允许 pending/verified/disabled")
-	}
-	if err := s.repo.UpdateMerchantSiteStatus(siteID, target); err != nil {
-		return nil, err
-	}
-	if err := s.appendAdminAudit(actor, "merchant.site.status", "merchant_site", siteID, "变更站点状态", map[string]any{"status": status}); err != nil {
-		return nil, err
-	}
-	site, err := s.repo.MerchantSiteByID(siteID)
 	if err != nil {
+		if errors.Is(err, repository.ErrMerchantSiteQuotaExceeded) {
+			return nil, ErrCustomDomainQuota
+		}
+		return nil, err
+	}
+	if err := s.appendAdminAudit(actor, "merchant.site.register", "merchant_site", site.ID, "登记站点域名", map[string]any{
+		"domain": domain, "merchantId": req.MerchantID, "kind": string(kind),
+	}); err != nil {
 		return nil, err
 	}
 	return site, nil

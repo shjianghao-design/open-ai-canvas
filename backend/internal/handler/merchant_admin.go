@@ -126,12 +126,14 @@ func RegisterMerchantAdminRoutes(r *gin.RouterGroup, svc *service.Service) {
 		}
 		var req struct {
 			Status string `json:"status"`
+			// Note 审核理由：verified/disabled 时必填（会展示给商户）。
+			Note string `json:"note"`
 		}
 		if err := c.ShouldBindJSON(&req); err != nil {
 			fail(c, http.StatusBadRequest, err)
 			return
 		}
-		site, err := svc.AdminSetSiteStatus(user, c.Param("id"), req.Status)
+		site, err := svc.AdminReviewSite(user, c.Param("id"), req.Status, req.Note)
 		if err != nil {
 			failService(c, err)
 			return

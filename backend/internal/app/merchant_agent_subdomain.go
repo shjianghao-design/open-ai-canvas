@@ -238,7 +238,10 @@ func (s *Service) EnsureAgentSite(merchantID string, sub string, baseDomain stri
 	site := &model.MerchantSite{
 		MerchantID: merchantID,
 		Domain:     domain,
-		Status:     model.MerchantSiteVerified,
+		// 显式写 Kind：不依赖 DB 默认值，避免 v86 回填判据（无申请元数据）
+		// 把新下发的子域名当成历史遗留行再算一遍。
+		Kind:   model.MerchantSiteKindSubdomain,
+		Status: model.MerchantSiteVerified,
 	}
 	if err := s.repo.CreateAgentMerchantSite(site); err != nil {
 		if errors.Is(err, repository.ErrMerchantSiteDomainTaken) {

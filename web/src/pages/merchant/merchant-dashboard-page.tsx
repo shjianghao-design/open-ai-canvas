@@ -58,14 +58,54 @@ interface CustomerAssignment {
     assignedAt: string;
 }
 
-async function apiGet<T>(url: string): Promise<T> {
-    const res = await fetch(url, { credentials: "include" });
+// M5 追加：商户站点（子域名 + 自有域名）。
+// kind=subdomain 为平台下发；kind=custom 为商户申请，需管理员人工审核。
+interface MerchantSiteView {
+    id: string;
+    kind: string;
+    domain: string;
+    status: string;
+    verifyToken?: string;
+    cnameTarget?: string;
+    applicantNote?: string;
+    reviewNote?: string;
+    requestedAt?: string | null;
+    verifiedAt?: string | null;
+    createdAt: string;
+}
+
+interface CustomDomainSubmitResult {
+    site: MerchantSiteView;
+    cnameTarget: string;
+    verifyToken: string;
+    certStatus: string;
+}
+
+// request 统一请求：与其他页面一致用本地 fetch，不引入共享请求层。
+//
+// 后端错误响应体是 {code, data, msg, reason?}，错误文案在 msg 字段（不是
+// message）。这里两个都读，避免不同接口的文案丢失。状态码始终写进错误
+// 消息，前端判断 403 不依赖文案内容。
+async function request<T>(url: string, init?: RequestInit): Promise<T> {
+    const res = await fetch(url, { credentials: "include", ...init });
+    const body = await res.json().catch(() => ({}));
     if (!res.ok) {
-        const body = await res.json().catch(() => ({}));
-        throw new Error(body.message || `请求失败（${res.status}）`);
+        const text = body.msg || body.message || "请求失败";
+        throw new Error(`${text}（${res.status}）`);
     }
-    const body = await res.json();
     return body.data as T;
+}
+
+async function apiGet<T>(url: string): Promise<T> {
+    return request<T>(url);
+}
+
+async function apiPost<T = unknown>(url: string, payload?: unknown, method: "POST" | "DELETE" = "POST"): Promise<T> {
+    return request<T>(url, {
+        method,
+        headers: payload === undefined || payload === null ? undefined : { "Content-Type": "application/json" },
+        body: payload === undefined || payload === null ? undefined : JSON.stringify(payload),
+    });
 }
 
 // 微积分 → 元（整数运算，避免浮点误差）。
@@ -91,6 +131,8 @@ export function MerchantDashboardPage() {
     const [merchant, setMerchant] = useState<Merchant | null>(null);
     const [denied, setDenied] = useState(false);
     const [checking, setChecking] = useState(true);
+    // 当前访问域名：只读展示，前端不做任何归属判断（服务端才是权威）。
+    const [currentHost] = useState(() => (typeof window === "undefined" ? "" : window.location.hostname));
 
     useEffect(() => {
         let alive = true;
@@ -147,6 +189,7 @@ export function MerchantDashboardPage() {
                         { key: "revenue", label: "收益总览", children: <RevenuePane /> },
                         { key: "commissions", label: "佣金明细", children: <CommissionPane /> },
                         { key: "customers", label: "我的客户", children: <CustomerPane /> },
+                        { key: "sites", label: "站点与域名", children: <SitesPane currentHost={currentHost} /> },
                     ]}
                 />
             </Space>
@@ -338,4 +381,349 @@ function CustomerPane() {
             </div>
         </Card>
     );
+}
+
+// M5 追加：站点与域名。
+//
+// 数据全部来自 /api/merchant/sites（服务端按 Host 解析的商户过滤），前端不传
+// 商户 ID。四种状态各有独立 UI：
+//   pending   待审核 → 展示 CNAME 指引 + 令牌（一键复制）+ 撤销
+//   verified  已通过 → 生效域名 + 解绑入口（提示需管理员处理）
+//   disabled  已驳回/已停用 → 驳回理由原文 + 重新申请入口
+//   subdomain 平台子域名 → 只读展示，修改入口指向子域名设置
+//
+// 证书由运维平台侧处理，前端如实显示「证书待运维配置」，不假装已签发。
+function SitesPane({ currentHost }: { currentHost: string }) {
+    const [sites, setSites] = useState<MerchantSiteView[]>([]);
+    const [loading, setLoading] = useState(true);
+    const [loadError, setLoadError] = useState<string | null>(null);
+    const [forbidden, setForbidden] = useState(false);
+
+    const [domain, setDomain] = useState("");
+    const [note, setNote] = useState("");
+    const [submitting, setSubmitting] = useState(false);
+
+    const load = useCallback(async () => {
+        setLoading(true);
+        try {
+            const data = await apiGet<MerchantSiteView[]>("/api/merchant/sites");
+            setSites(Array.isArray(data) ? data : []);
+            setLoadError(null);
+            setForbidden(false);
+        } catch (err) {
+            const text = err instanceof Error ? err.message : "加载失败";
+            // 403 单独给文案，避免白屏（无商户权限时页面仍要能说明原因）。
+            if (text.includes("403") || text.includes("权限")) {
+                setForbidden(true);
+            } else {
+                setLoadError(text);
+            }
+            setSites([]);
+        } finally {
+            setLoading(false);
+        }
+    }, []);
+
+    useEffect(() => {
+        void load();
+    }, [load]);
+
+    const customSites = sites.filter((site) => site.kind === "custom");
+    const subdomainSites = sites.filter((site) => site.kind !== "custom");
+    const activeCustom = customSites.find((site) => site.status !== "disabled") ?? null;
+    const rejectedCustom = customSites.filter((site) => site.status === "disabled");
+    // 配额 1 个：已有未停用的自有域名就不再展示表单。
+    const canApply = activeCustom === null;
+
+    const submit = async () => {
+        const value = domain.trim();
+        if (!value) {
+            message.warning("请填写要绑定的域名");
+            return;
+        }
+        setSubmitting(true);
+        try {
+            const result = await apiPost<CustomDomainSubmitResult>("/api/merchant/sites/custom", {
+                domain: value,
+                applicantNote: note,
+            });
+            message.success("申请已提交，等待平台审核");
+            setDomain("");
+            setNote("");
+            // 申请成功后直接把 CNAME 指引写进提示，商户不必再翻列表。
+            if (result?.verifyToken) {
+                message.info(`CNAME 指向 ${result.cnameTarget}，验证令牌 ${result.verifyToken}`, 8);
+            }
+            await load();
+        } catch (err) {
+            message.error(err instanceof Error ? err.message : "提交失败");
+        } finally {
+            setSubmitting(false);
+        }
+    };
+
+    const cancel = async (siteId: string) => {
+        try {
+            await apiPost(`/api/merchant/sites/${siteId}`, null, "DELETE");
+            message.success("已撤销申请");
+            await load();
+        } catch (err) {
+            message.error(err instanceof Error ? err.message : "撤销失败");
+        }
+    };
+
+    const copy = async (value: string, label: string) => {
+        try {
+            await navigator.clipboard.writeText(value);
+            message.success(`${label}已复制`);
+        } catch {
+            // 非 HTTPS 或浏览器不授权时 clipboard 不可用，提示手动复制而不是静默失败。
+            message.warning(`${label}复制失败，请手动选择文本复制：${value}`);
+        }
+    };
+
+    if (loading) {
+        return <Card loading />;
+    }
+    if (forbidden) {
+        return (
+            <Alert
+                type="warning"
+                showIcon
+                message="无权限查看站点与域名"
+                description="只有商户 owner 或 manager 可以管理站点域名。请联系商户管理员为你的账号开通权限。"
+            />
+        );
+    }
+    if (loadError) {
+        return (
+            <Alert
+                type="error"
+                showIcon
+                message="站点信息加载失败"
+                description={loadError}
+                action={
+                    <Button size="small" onClick={() => void load()}>
+                        重试
+                    </Button>
+                }
+            />
+        );
+    }
+
+    return (
+        <Space direction="vertical" style={{ width: "100%" }} size={16}>
+            <Card size="small" title="当前访问域名">
+                <Space direction="vertical" size={8} style={{ width: "100%" }}>
+                    <Space>
+                        <Tag color="blue">{currentHost || "未知"}</Tag>
+                        <Button size="small" onClick={() => void copy(currentHost, "域名")} disabled={!currentHost}>
+                            复制
+                        </Button>
+                    </Space>
+                    <span style={{ color: "#888", fontSize: 12 }}>
+                        当前域名能访问到本后台，说明它已在平台登记且验证通过。未验证的域名会回退到平台首页。
+                    </span>
+                </Space>
+            </Card>
+
+            <Card size="small" title="平台子域名">
+                {subdomainSites.length === 0 ? (
+                    <EmptyState description="暂无平台下发的子域名。如需开通，请在代理/子域名设置中申请。" />
+                ) : (
+                    <Table<MerchantSiteView>
+                        rowKey="id"
+                        size="small"
+                        pagination={false}
+                        dataSource={subdomainSites}
+                        columns={[
+                            { title: "域名", dataIndex: "domain" },
+                            {
+                                title: "状态",
+                                dataIndex: "status",
+                                width: 110,
+                                render: (value: string) => <SiteStatusTag status={value} />,
+                            },
+                            {
+                                title: "生效时间",
+                                dataIndex: "verifiedAt",
+                                width: 200,
+                                render: (value?: string | null) => formattedTime(value),
+                            },
+                        ]}
+                    />
+                )}
+                <div style={{ marginTop: 8, color: "#888", fontSize: 12 }}>
+                    子域名由平台通配符证书承载，创建即生效，不占用自有域名配额。修改走「子域名设置」，不在此页。
+                </div>
+            </Card>
+
+            <Card size="small" title="自有域名（每商户最多 1 个）">
+                {canApply ? (
+                    <Space direction="vertical" style={{ width: "100%" }} size={12}>
+                        {rejectedCustom.length > 0 && (
+                            <Alert
+                                type="error"
+                                showIcon
+                                message="上次申请未通过"
+                                description={
+                                    <Space direction="vertical" size={4}>
+                                        <span>域名：{rejectedCustom[0].domain}</span>
+                                        <span>驳回理由：{rejectedCustom[0].reviewNote || "（平台未填写）"}</span>
+                                    </Space>
+                                }
+                            />
+                        )}
+                        <Space.Compact style={{ width: "100%" }}>
+                            <Input
+                                value={domain}
+                                onChange={(event) => setDomain(event.target.value)}
+                                placeholder="shop.example.com（不要带 http:// 与路径）"
+                                maxLength={200}
+                            />
+                            <Button type="primary" loading={submitting} onClick={() => void submit()}>
+                                提交申请
+                            </Button>
+                        </Space.Compact>
+                        <Input.TextArea
+                            value={note}
+                            onChange={(event) => setNote(event.target.value)}
+                            placeholder="用途说明（选填）：例如品牌官网、活动落地页。审核时会参考。"
+                            rows={2}
+                            maxLength={500}
+                        />
+                        <span style={{ color: "#888", fontSize: 12 }}>
+                            提交后由平台管理员人工核验 DNS 与用途，通过前该域名不会生效。
+                        </span>
+                    </Space>
+                ) : (
+                    <CustomSiteStatusCard site={activeCustom!} onCancel={cancel} onCopy={copy} />
+                )}
+            </Card>
+        </Space>
+    );
+}
+
+// CustomSiteStatusCard 已占用配额的那条自有域名记录的状态卡。
+function CustomSiteStatusCard({
+    site,
+    onCancel,
+    onCopy,
+}: {
+    site: MerchantSiteView;
+    onCancel: (siteId: string) => Promise<void>;
+    onCopy: (value: string, label: string) => Promise<void>;
+}) {
+    const [cancelling, setCancelling] = useState(false);
+
+    return (
+        <Space direction="vertical" style={{ width: "100%" }} size={12}>
+            <Descriptions bordered size="small" column={2}>
+                <Descriptions.Item label="域名">{site.domain}</Descriptions.Item>
+                <Descriptions.Item label="状态">
+                    <SiteStatusTag status={site.status} />
+                </Descriptions.Item>
+                <Descriptions.Item label="提交时间">{formattedTime(site.requestedAt)}</Descriptions.Item>
+                <Descriptions.Item label="核验时间">{formattedTime(site.verifiedAt)}</Descriptions.Item>
+                {site.applicantNote && (
+                    <Descriptions.Item label="申请说明" span={2}>
+                        {site.applicantNote}
+                    </Descriptions.Item>
+                )}
+                {site.reviewNote && (
+                    <Descriptions.Item label="审核理由" span={2}>
+                        <span style={{ color: site.status === "verified" ? undefined : "#cf1322" }}>{site.reviewNote}</span>
+                    </Descriptions.Item>
+                )}
+            </Descriptions>
+
+            {site.status === "pending" && (
+                <>
+                    <Card size="small" title="DNS 配置指引（待审核，配置后等待人工核验）">
+                        <Descriptions bordered size="small" column={1}>
+                            <Descriptions.Item label="CNAME 目标">
+                                <Space>
+                                    <code>{site.cnameTarget || "（平台未配置基域）"}</code>
+                                    <Button size="small" onClick={() => void onCopy(site.cnameTarget || "", "CNAME 目标")}>
+                                        复制
+                                    </Button>
+                                </Space>
+                            </Descriptions.Item>
+                            <Descriptions.Item label="验证令牌">
+                                <Space>
+                                    <code>{site.verifyToken || "—"}</code>
+                                    <Button size="small" onClick={() => void onCopy(site.verifyToken || "", "验证令牌")}>
+                                        复制
+                                    </Button>
+                                </Space>
+                            </Descriptions.Item>
+                            <Descriptions.Item label="证书状态">
+                                <Tag color="orange">待运维配置</Tag>
+                            </Descriptions.Item>
+                        </Descriptions>
+                        <div style={{ marginTop: 8, color: "#888", fontSize: 12 }}>
+                            请在域名服务商处把该域名 CNAME 指向上面目标。审核通过后证书由平台运维签发，页面会同步状态。
+                        </div>
+                    </Card>
+                    <Button
+                        danger
+                        loading={cancelling}
+                        onClick={async () => {
+                            setCancelling(true);
+                            try {
+                                await onCancel(site.id);
+                            } finally {
+                                setCancelling(false);
+                            }
+                        }}
+                    >
+                        撤销申请
+                    </Button>
+                </>
+            )}
+
+            {site.status === "verified" && (
+                <>
+                    <Alert
+                        type="success"
+                        showIcon
+                        message="已通过审核，域名已生效"
+                        description={`https://${site.domain} 已指向本商户站点。证书由平台运维配置，如浏览器提示证书异常请联系平台管理员。`}
+                    />
+                    <Alert
+                        type="info"
+                        showIcon
+                        message="解绑需平台管理员处理"
+                        description="已生效的自有域名不支持自助解绑（避免误操作导致站点不可访问）。如需更换域名，请联系平台管理员处理后再提交新申请。"
+                    />
+                </>
+            )}
+
+            {site.status === "disabled" && (
+                <Alert
+                    type="error"
+                    showIcon
+                    message="该域名已驳回或已停用"
+                    description={site.reviewNote || "平台未填写理由。如需了解原因，请联系平台管理员。"}
+                />
+            )}
+        </Space>
+    );
+}
+
+function SiteStatusTag({ status }: { status: string }) {
+    const map: Record<string, { color: string; label: string }> = {
+        pending: { color: "orange", label: "待审核" },
+        verified: { color: "green", label: "已验证" },
+        disabled: { color: "red", label: "已停用" },
+    };
+    const hit = map[status] ?? { color: "default", label: status };
+    return <Tag color={hit.color}>{hit.label}</Tag>;
+}
+
+function formattedTime(value?: string | null): string {
+    if (!value) return "—";
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) return "—";
+    return date.toLocaleString("zh-CN", { hour12: false });
 }
