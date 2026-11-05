@@ -360,6 +360,13 @@ func (r *Repository) settleBillingOrder(id string, providerRequestID string, aud
 					return err
 				}
 			}
+			// M4 佣金补齐（token 实测分支）：佣金口径按实际结算额 actual（差额退回部分
+			// 不产生佣金）。order 已被上面的 Updates 写入 ActualAmountMicrocredits=actual，
+			// 钩子内 BuildCommissionLedger 读 order.ActualAmountMicrocredits，与本口径一致。
+			// 佣金失败向上传播回滚整个结算事务（与固定请求分支同一事务语义）。
+			if err := r.settleCommissionInTx(tx, &order); err != nil {
+				return err
+			}
 			return nil
 		}
 		actual := order.AmountMicrocredits
@@ -438,6 +445,12 @@ func (r *Repository) settleBillingOrder(id string, providerRequestID string, aud
 					BillingOrderID: order.ID, Model: order.Model, ChannelID: order.ChannelID, Scene: order.Scene, Note: mediaLabel + "实际时长短于预授权，差额退回"}).Error; err != nil {
 					return err
 				}
+			}
+			// M4 佣金补齐（音频/媒体时长分支）：佣金口径按实测时长结算额 actual，
+			// 差额退回部分不产生佣金。order 已被 Updates 写入 ActualAmountMicrocredits=actual
+			// 与 Quantity=实测秒数，钩子读取的正是这两个实测字段。
+			if err := r.settleCommissionInTx(tx, &order); err != nil {
+				return err
 			}
 			return nil
 		}
