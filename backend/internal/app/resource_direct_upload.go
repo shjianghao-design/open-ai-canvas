@@ -128,6 +128,13 @@ func buildDirectUploadMultipart(client *awss3.S3, setting storage.Settings, obje
 	return &DirectUploadMultipart{UploadID: uploadID, PartSize: partSize, Parts: parts}, nil
 }
 
+// browserDirectUploadAvailable 判断预签名地址能否安全地交给浏览器。
+// 只有公网 HTTPS 源站可用：HTTP 源站在 HTTPS 页面里会被混合内容策略直接拦截，
+// 内网地址在客户端也不可达。判定口径集中在 storage.PublicOrigin，避免两处漂移。
+func browserDirectUploadAvailable(setting storage.Settings) bool {
+	return storage.PublicOrigin(setting)
+}
+
 // CreateDirectUploadSession 校验配额与幂等，落一条 pending 资源并返回预签名 PUT URL。
 // allowMultipart 由客户端声明：只有确认自己能处理分片会话的前端才走 multipart。
 // 这样后端与前端可以任意顺序升级，也能单边回滚（旧前端仍拿到单流预签名地址）。
@@ -160,6 +167,13 @@ func (s *Service) CreateDirectUploadSession(userID string, kind string, fileName
 	}
 	if setting.Provider != "s3" {
 		return nil, BadAuthRequest("直传目前仅支持 S3 兼容存储（含 Cloudflare R2）")
+	}
+	// 预签名地址由浏览器直接访问，源站必须是公网 HTTPS。
+	// 内网 HTTP 源站（如 http://10.10.10.11:9000）在 HTTPS 页面里会被混合内容策略拦截，
+	// 签发出去的上传必然失败，还会留下一条 pending 资源堵住同幂等键的后续上传。
+	// 这里直接拒绝，前端会回落到经服务端转发的分片上传链路（内网直连 MinIO）。
+	if !browserDirectUploadAvailable(setting) {
+		return nil, BadAuthRequest("对象存储源站未开通公网 HTTPS 访问，浏览器无法直传，请改用分片上传")
 	}
 
 	day, err := s.reserveUserUploadQuota(userID, size)
