@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -44,6 +45,7 @@ func run(ctx context.Context) error {
 		SelfUpdate:      envBool("CANVAS_UPDATER_SELF_UPDATE", true),
 		ComposeServices: envList("CANVAS_UPDATER_COMPOSE_SERVICES"),
 		DatabaseService: env("CANVAS_UPDATER_DATABASE_SERVICE", ""),
+		KeepBackups:     envInt("CANVAS_UPDATER_KEEP_BACKUPS", 3),
 	})
 	if err != nil {
 		return err
@@ -145,4 +147,18 @@ func envBool(key string, fallback bool) bool {
 	}
 	log.Fatalf("%s 必须是 true 或 false", key)
 	return fallback
+}
+
+// envInt 解析正整数配置。备份保留份数写错（0 或负数）会让清理逻辑失效，
+// 直接退出比带着错误配置长期运行更好。
+func envInt(key string, fallback int) int {
+	value := strings.TrimSpace(os.Getenv(key))
+	if value == "" {
+		return fallback
+	}
+	parsed, err := strconv.Atoi(value)
+	if err != nil || parsed <= 0 {
+		log.Fatalf("%s 必须是正整数", key)
+	}
+	return parsed
 }

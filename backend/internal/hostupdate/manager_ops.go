@@ -690,7 +690,51 @@ func (m *Manager) createBackup(version string) (Backup, error) {
 	if err := verifyZipBackup(path, checksum); err != nil {
 		return Backup{}, err
 	}
+	// 备份已经落盘并校验通过，再清理超出保留份数的旧备份。
+	// 多商户栈单份 ZIP 约 6GB，没有上限时备份目录会无限增长直到把磁盘吃满，
+	// 届时下一次升级会在检查磁盘空间时直接失败。
+	m.pruneBackups(path)
 	return Backup{ID: id, Path: path, Checksum: checksum, Size: stat.Size(), CreatedAt: now, Version: version}, nil
+}
+
+// pruneBackups 只保留最近的 KeepBackups 份备份，keep 指定的文件永不删除。
+//
+// 删除失败不视为致命错误：磁盘清理失败的后果只是多占空间，
+// 而因此让整次升级中止的代价要大得多，因此只忽略错误。
+func (m *Manager) pruneBackups(keep string) {
+	keepCount := m.config.KeepBackups
+	if keepCount <= 0 {
+		keepCount = defaultKeepBackups
+	}
+	entries, err := os.ReadDir(m.config.BackupDir)
+	if err != nil {
+		return
+	}
+	type backupFile struct {
+		path    string
+		modTime time.Time
+	}
+	files := make([]backupFile, 0, len(entries))
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".zip") || strings.HasPrefix(entry.Name(), ".") {
+			continue
+		}
+		info, err := entry.Info()
+		if err != nil {
+			continue
+		}
+		files = append(files, backupFile{path: filepath.Join(m.config.BackupDir, entry.Name()), modTime: info.ModTime()})
+	}
+	if len(files) <= keepCount {
+		return
+	}
+	sort.Slice(files, func(i, j int) bool { return files[i].modTime.After(files[j].modTime) })
+	for _, file := range files[keepCount:] {
+		if file.path == keep {
+			continue
+		}
+		_ = os.Remove(file.path)
+	}
 }
 
 func writeZipBytes(writer *zip.Writer, name string, data []byte) error {

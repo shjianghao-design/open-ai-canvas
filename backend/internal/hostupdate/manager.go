@@ -32,6 +32,10 @@ type Config struct {
 	GitHubToken  string
 	StableWindow time.Duration
 	StepTimeout  time.Duration
+	// KeepBackups 是备份保留份数（0 表示使用默认值）。
+	// 每次升级都会产出一个完整的数据库 + 数据目录 ZIP，多商户栈单份约 6GB；
+	// 没有上限时备份目录会无限增长，最终把磁盘吃满，反而让下次备份直接失败。
+	KeepBackups int
 	BinaryPath   string
 	ServiceName  string
 	SelfUpdate   bool
@@ -103,6 +107,13 @@ type Manager struct {
 
 // defaultComposeServices 是主栈的默认服务清单。
 var defaultComposeServices = []string{"backend", "web", "yingce-agent"}
+
+// defaultKeepBackups 是默认保留的备份份数。
+//
+// 保留 3 份（当前 + 上一次回滚目标 + 一份冗余）足够覆盖「升级失败回滚、
+// 回滚也失败再人工取用」的全部场景。多商户栈单份约 6GB，
+// 3 份约 18GB，是能在 100GB 级数据盘上长期稳定运行的上限。
+const defaultKeepBackups = 3
 
 // normalizeComposeServices 解析服务清单：去空白、去重、稳定排序；留空回落到默认三服务。
 func normalizeComposeServices(services []string) []string {

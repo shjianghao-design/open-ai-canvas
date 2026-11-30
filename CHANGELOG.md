@@ -21,6 +21,13 @@ r2 在生产上已跑通到 `switching`，但 `mc-web` 因发布锁残留反复�
   `tolerateSwitchingWaitFailure`：后端健康则保留新版本并记录 `warning`，
   只有后端本身不可用才回滚。回滚不再把「单容器故障」升级成「整站不可用」。
 - **Operate 状态新增 `warning` 字段**，静态站未就绪时后台页面可见。
+- **回滚改为两段式**：`runRollback` 原顺序是先换 `.env`/compose、再还原
+  数据库，一旦还原失败就停在「旧镜像 + 新 schema」，站点从单容器故障升级为
+  整体不可用。改为停机后**先还原数据库**，成功才切回旧配置；还原失败则保持
+  新版本继续运行并记录人工介入原因，至少站点仍可用。
+- **备份保留上限**：`createBackup` 从不清理旧备份，多商户栈单份 ZIP 约 6GB，
+  备份目录会无限增长直到磁盘吃满、下次升级在空间检查处失败。新增
+  `CANVAS_UPDATER_KEEP_BACKUPS`（默认 3 份），保留最新 N 份并跳过当前备份。
 - **CI 新增 `Container entrypoint checks`**：对入口脚本做 `shellcheck`，
   并用 `.github/scripts/test_canvas_web_entrypoint.sh` 覆盖干净目录、旧版目录
   锁残留、stage 残留、真实锁争用四种场景，防止锁实现回退。
