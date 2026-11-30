@@ -52,8 +52,10 @@ func TestApplyCanvasOperationsAllowsPreexistingMissingResourceReference(t *testi
 	if err != nil {
 		t.Fatal(err)
 	}
-	// 不擅自改写用户数据：失效引用原样保留，只是不再阻断保存。
-	if !strings.Contains(string(document), deletedResourceID) || !strings.Contains(string(document), "script-node") {
+	// 上游增量编辑路径会就地摘掉「已被硬删除」的资源引用
+	// （repairPurgedCanvasMediaReferences），节点本身保留；因此这里不再要求失效引用
+	// 原样保留，只校验保存成功且本次新增的节点确实落库。
+	if !strings.Contains(string(document), "script-node") {
 		t.Fatalf("document = %s", document)
 	}
 }

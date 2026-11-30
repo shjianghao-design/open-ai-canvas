@@ -495,7 +495,11 @@ export async function uploadResourceFile(file: Blob, kind: "image" | "video" | "
     // 任何一步失败都自动回退经典链路（分片/multipart），行为向后兼容。
     // ⚠️ 2026-10-24：MinIO 对 query 预签名 PUT（大 body）挂死/403，直传仅保留给
     // 极小文件（≤5MB，实测可用）；其余走 chunk 代理链路（backend 头签名转发，内网 47MB/s）。
-    if (file.size <= 5 << 20) {
+    //
+    // 调用方自带幂等键时一律走经典链路：直传失败回退必须换掉幂等键（直传已用该键
+    // 落过 pending 资源），而调用方（如电商长图裁切）依赖「同一键重试」保证不重复，
+    // 换键就破坏了它自己的去重语义。
+    if (!meta?.idempotencyKey && file.size <= 5 << 20) {
         try {
             const resource = await uploadResourceFileDirect(file, name, kind, meta, onProgress);
             resourceCache.set(resourceCacheKey(resource.id), resource);
@@ -506,13 +510,31 @@ export async function uploadResourceFile(file: Blob, kind: "image" | "video" | "
             // 复用会让回退路径命中同一条 pending 而恒定 409（曾经的上传死锁）。
             meta = { ...meta, idempotencyKey: undefined };
         }
-    } else {
-        // 直传已禁用：清掉可能存在的幂等键，避免 chunk 回退命中旧 pending。
-        meta = { ...meta, idempotencyKey: undefined };
     }
     // 分片与 multipart 两条路径的失败都要归一成 ResourceUploadError，
     // 否则调用方只能靠文案猜测该重试还是该报错。
     try {
+        // 带幂等键且不超过 multipart 上限：走单请求 multipart，服务端按幂等键去重。
+        // 这是调用方明确要求「同一键重试」时唯一正确的路径：直传回退会换键，
+        // 分片会话则以 uploadId 为粒度，都不满足按键去重。
+        if (meta?.idempotencyKey && file.size <= CHUNK_UPLOAD_THRESHOLD) {
+            const formData = new FormData();
+            formData.append("kind", kind);
+            formData.append("file", file, name);
+            if (meta.width) formData.append("width", String(Math.round(meta.width)));
+            if (meta.height) formData.append("height", String(Math.round(meta.height)));
+            if (meta.durationMs) formData.append("durationMs", String(Math.round(meta.durationMs)));
+            const data = await http.post<{ resource: RemoteResource }>("/resources", formData, {
+                ...scopedUploadConfig(meta, uploadRequestConfig(meta.idempotencyKey, file.size)),
+                onUploadProgress: onProgress
+                    ? ({ loaded, total }) => {
+                          if (total && total > 0) onProgress(Math.min(file.size, (file.size * loaded) / total), file.size);
+                      }
+                    : undefined,
+            });
+            resourceCache.set(resourceCacheKey(data.resource.id), data.resource);
+            return data.resource;
+        }
         // chunk 代理链路对任意大小都可用（backend 头签名转发 MinIO，内网 47MB/s），
         // 直传被禁用后这里不再限制 50MB 阈值。
         if (file.size > 0) {
