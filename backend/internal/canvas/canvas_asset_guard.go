@@ -33,7 +33,7 @@ func (s *Service) ValidateCanvasMediaAssets(userID string, raw json.RawMessage) 
 // 变更新引入的失效引用。资源被硬删除后客户端没有入口摘掉节点上的旧引用，严格校验
 // 无法阻止已经发生的损坏，只会让整张画布在之后每一次编辑都 409。previous 为空时等同于
 // 严格模式，新建画布和显式修复仍按严格规则处理。
-//（增量编辑路径由 repairPurgedCanvasMediaReferences 摘引用，本函数覆盖整篇覆盖保存路径。）
+// （增量编辑路径由 repairPurgedCanvasMediaReferences 摘引用，本函数覆盖整篇覆盖保存路径。）
 func (s *Service) ValidateCanvasMediaAssetsWithPrevious(userID string, raw, previous json.RawMessage) error {
 	grandfatheredResources, grandfatheredBindings := canvasGrandfatheredReferences(previous)
 	var identity struct {

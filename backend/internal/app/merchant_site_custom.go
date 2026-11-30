@@ -23,8 +23,8 @@ import (
 // 不占自有域名配额、不进审核队列；`Kind=custom` 必须经本文件的申请/审核链路。
 
 var (
-	ErrCustomDomainQuota = BadAuthRequest("每个商户最多绑定 1 个自有域名，如需更换请先解绑")
-	ErrCustomDomainFormat = BadAuthRequest("请填写有效域名，例如 shop.example.com（不含 http:// 与路径）")
+	ErrCustomDomainQuota         = BadAuthRequest("每个商户最多绑定 1 个自有域名，如需更换请先解绑")
+	ErrCustomDomainFormat        = BadAuthRequest("请填写有效域名，例如 shop.example.com（不含 http:// 与路径）")
 	ErrCustomDomainPlatformOwned = BadAuthRequest("平台子域名请用子域名设置，不走自有域名申请")
 	ErrCustomDomainTaken         = BadAuthRequest("该域名已被占用")
 	ErrCustomDomainAlreadyMine   = BadAuthRequest("已申请过该域名")
