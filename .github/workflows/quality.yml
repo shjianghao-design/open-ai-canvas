@@ -14,6 +14,25 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # 容器入口脚本是部署的关键路径：发布锁实现一旦回退成 mkdir 目录锁，
+  # 进程被强杀后锁目录永久残留，容器会无限重启，而且后端已完成迁移，
+  # 自动回滚也无法恢复（旧镜像连不上新 schema），最终站点整体不可用。
+  # 这里把它当作代码来测，不能只靠上线后人工观察。
+  entrypoint-scripts:
+    name: Container entrypoint checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Lint shell scripts
+        run: |
+          set -euo pipefail
+          command -v shellcheck >/dev/null 2>&1 || sudo apt-get install -y shellcheck
+          shellcheck -s sh docker/canvas-web-entrypoint.sh
+          shellcheck -s sh .github/scripts/test_canvas_web_entrypoint.sh
+      - name: Verify publish lock and stale-artifact recovery
+        run: sh .github/scripts/test_canvas_web_entrypoint.sh docker/canvas-web-entrypoint.sh
+
   agent-lint:
     name: Agent architecture and static checks
     runs-on: ubuntu-latest

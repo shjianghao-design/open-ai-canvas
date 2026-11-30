@@ -73,6 +73,7 @@ type Operation struct {
 	StartedAt         *time.Time `json:"startedAt,omitempty"`
 	FinishedAt        *time.Time `json:"finishedAt,omitempty"`
 	Error             string     `json:"error,omitempty"`
+	Warning           string     `json:"warning,omitempty"`
 	RollbackError     string     `json:"rollbackError,omitempty"`
 	AutomaticRollback bool       `json:"automaticRollback"`
 	Logs              []LogEntry `json:"logs"`

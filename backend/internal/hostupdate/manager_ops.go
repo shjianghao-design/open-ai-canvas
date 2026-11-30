@@ -14,7 +14,6 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"sort"
@@ -581,25 +580,50 @@ func ensureAgentToken(path string) error {
 // 多商户栈的 PostgreSQL 与主栈共用同一个实例，compose 里没有 postgres
 // 服务，用 compose exec 会报 service "postgres" is not running。
 func (m *Manager) dumpDatabase(version string, out io.Writer, user, database string) error {
+	args, external, err := m.databaseExecArgs("pg_dump", "-U", user, "-d", database, "-Fc")
+	if err != nil {
+		return err
+	}
+	if !external {
+		return m.compose(m.composePath(), version, m.config.StepTimeout, out, args...)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), m.config.StepTimeout)
+	defer cancel()
+	var stderr bytes.Buffer
+	if err := m.runner.Run(ctx, "docker", args, nil, out, &stderr); err != nil {
+		return fmt.Errorf("docker exec %s pg_dump：%s", m.databaseContainer(), strings.TrimSpace(stderr.String()))
+	}
+	return nil
+}
+
+// databaseContainer 返回 "container:<name>" 形态里配置的容器名，非该形态返回空串。
+func (m *Manager) databaseContainer() string {
+	service := strings.TrimSpace(m.config.DatabaseService)
+	if !strings.HasPrefix(service, "container:") {
+		return ""
+	}
+	return strings.TrimPrefix(service, "container:")
+}
+
+// databaseExecArgs 统一构造数据库侧命令参数，保证备份与回滚走同一条路径。
+//
+// 之前只有 dumpDatabase 认 "container:" 形态，restoreDatabase 仍硬编码
+// compose exec postgres；多商户栈的 PostgreSQL 在栈外容器里，回滚时
+// "service postgres is not running" 必然失败，于是每次都落到
+// manual_intervention —— 环境被留在旧镜像 + 新 schema 的不可用组合上。
+// 备份与恢复必须共用同一套定位逻辑，不能各写一份。
+func (m *Manager) databaseExecArgs(command string, extra ...string) ([]string, bool, error) {
 	service := strings.TrimSpace(m.config.DatabaseService)
 	if strings.HasPrefix(service, "container:") {
 		container := strings.TrimPrefix(service, "container:")
 		if container == "" {
-			return errors.New("数据库容器名称为空")
+			return nil, true, errors.New("数据库容器名称为空")
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), m.config.StepTimeout)
-		defer cancel()
-		var stderr bytes.Buffer
-		err := m.runner.Run(ctx, "docker",
-			[]string{"exec", "-i", container, "pg_dump", "-U", user, "-d", database, "-Fc"},
-			nil, out, &stderr)
-		if err != nil {
-			return fmt.Errorf("docker exec %s pg_dump：%s", container, strings.TrimSpace(stderr.String()))
-		}
-		return nil
+		return append([]string{"exec", "-i", container, command}, extra...), true, nil
 	}
 	service = firstNonEmpty(service, "postgres")
-	return m.compose(m.composePath(), version, m.config.StepTimeout, out, "exec", "-T", service, "pg_dump", "-U", user, "-d", database, "-Fc")
+	args := []string{"compose", "--env-file", m.envPath(), "-f", m.composePath(), "exec", "-T", service, command}
+	return append(args, extra...), false, nil
 }
 
 func (m *Manager) createBackup(version string) (Backup, error) {
@@ -747,15 +771,25 @@ func (m *Manager) restoreDatabase(backup Backup) error {
 	if postgresDB == "postgres" || strings.HasPrefix(postgresDB, "template") {
 		return fmt.Errorf("拒绝覆盖 PostgreSQL 系统数据库 %q", postgresDB)
 	}
-	if err := m.compose(m.composePath(), backup.Version, 5*time.Minute, nil, "exec", "-T", "postgres", "dropdb", "-U", postgresUser, "--if-exists", "--force", postgresDB); err != nil {
-		return fmt.Errorf("删除待恢复数据库：%w", err)
+	// 不用 dropdb/createdb：DROP DATABASE 会连带删掉数据库对象上的权限、
+	// 属主与扩展配置，且在共用实例（多商户栈与主栈同 PG）上风险过高。
+	// pg_restore --clean --if-exists 在同一个库内先删后建，等价且可控。
+	args, external, err := m.databaseExecArgs("pg_restore", "-U", postgresUser, "-d", postgresDB, "--no-owner", "--no-privileges", "--clean", "--if-exists", "--single-transaction")
+	if err != nil {
+		return err
 	}
-	if err := m.compose(m.composePath(), backup.Version, 5*time.Minute, nil, "exec", "-T", "postgres", "createdb", "-U", postgresUser, "-O", postgresUser, postgresDB); err != nil {
-		return fmt.Errorf("重建待恢复数据库：%w", err)
+	if external {
+		ctx, cancel := context.WithTimeout(context.Background(), m.config.StepTimeout)
+		defer cancel()
+		var stderr bytes.Buffer
+		command := execCommandWithInput{runner: m.runner, input: reader}
+		if err := command.Run(ctx, "docker", args, nil, io.Discard, &stderr); err != nil {
+			return fmt.Errorf("恢复 PostgreSQL：%s", strings.TrimSpace(stderr.String()))
+		}
+		return nil
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), m.config.StepTimeout)
 	defer cancel()
-	args := []string{"compose", "--env-file", m.envPath(), "-f", m.composePath(), "exec", "-T", "postgres", "pg_restore", "-U", postgresUser, "-d", postgresDB, "--no-owner", "--no-privileges"}
 	var stderr bytes.Buffer
 	command := execCommandWithInput{runner: m.runner, input: reader}
 	if err := command.Run(ctx, "docker", args, []string{"CANVAS_IMAGE_TAG=" + strings.TrimPrefix(backup.Version, "v")}, io.Discard, &stderr); err != nil {
@@ -770,17 +804,11 @@ type execCommandWithInput struct {
 }
 
 func (c execCommandWithInput) Run(ctx context.Context, name string, args, environment []string, stdout, stderr io.Writer) error {
-	runner, ok := c.runner.(execRunner)
+	runner, ok := c.runner.(stdinRunner)
 	if !ok {
 		return errors.New("当前命令执行器不支持标准输入")
 	}
-	command := exec.CommandContext(ctx, name, args...)
-	command.Dir = runner.dir
-	command.Env = append(os.Environ(), environment...)
-	command.Stdin = c.input
-	command.Stdout = stdout
-	command.Stderr = stderr
-	return command.Run()
+	return runner.RunWithInput(ctx, name, args, environment, c.input, stdout, stderr)
 }
 
 func (m *Manager) verifyHealthy(targetVersion string) error {

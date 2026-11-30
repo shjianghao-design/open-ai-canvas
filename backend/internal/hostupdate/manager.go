@@ -66,6 +66,24 @@ func (r execRunner) Run(ctx context.Context, name string, args, environment []st
 	return command.Run()
 }
 
+func (r execRunner) RunWithInput(ctx context.Context, name string, args, environment []string, stdin io.Reader, stdout, stderr io.Writer) error {
+	command := exec.CommandContext(ctx, name, args...)
+	command.Dir = r.dir
+	command.Env = append(os.Environ(), environment...)
+	command.Stdin = stdin
+	command.Stdout = stdout
+	command.Stderr = stderr
+	return command.Run()
+}
+
+// stdinRunner 是 commandRunner 的可选扩展：只有需要喂标准输入的步骤
+// （pg_restore）才用到。用可选接口而不是把它并入 commandRunner，
+// 是因为绝大多数步骤根本不需要 stdin，强行合并会让所有测试替身
+// 都得多实现一个空方法。
+type stdinRunner interface {
+	RunWithInput(context.Context, string, []string, []string, io.Reader, io.Writer, io.Writer) error
+}
+
 type persistedState struct {
 	Sources         Sources      `json:"sources"`
 	SourceProbe     *SourceProbe `json:"sourceProbe,omitempty"`
@@ -429,8 +447,17 @@ func (m *Manager) runUpdate(fromVersion, targetVersion string, sources Sources) 
 		return
 	}
 	if err := m.composeWithImages(m.composePath(), targetVersion, targetImages, m.config.StepTimeout, nil, "up", "-d", "--remove-orphans", "--wait", "--wait-timeout", "600"); err != nil {
-		m.failWithRollback(err, fromVersion, backup)
-		return
+		// --wait 会因为任意一个容器不健康而整体失败，但失败后各容器的实际状态
+		// 差别巨大：后端已经跑起来、迁移已成功，只有静态站容器没起来，
+		// 与后端完全起不来是两回事。前者绝不能整库回滚 —— schema 已经升到新版，
+		// 回滚旧镜像后旧程序会拒绝连接新库，把「可自动恢复的单容器故障」
+		// 升级成「站点整体不可用 + 人工介入」。迁移完成后的回滚只在
+		// 后端本身不可用时才有意义。
+		apiErr := m.verifyHealthy(targetVersion)
+		if !m.tolerateSwitchingWaitFailure(err, apiErr) {
+			m.failWithRollback(errors.Join(err, fmt.Errorf("后端健康检查失败：%w", apiErr)), fromVersion, backup)
+			return
+		}
 	}
 
 	m.setPhase(PhaseVerifying, "验证健康状态、运行版本和稳定窗口")
@@ -465,6 +492,29 @@ func (m *Manager) runUpdate(fromVersion, targetVersion string, sources Sources) 
 	if updaterBinary != "" && m.config.ServiceName != "" {
 		go m.restartSelf()
 	}
+}
+
+// tolerateSwitchingWaitFailure 判断 compose up --wait 的失败是否可以放行。
+//
+// 放行条件：后端健康检查通过。此时新版本后端已经接管流量、数据库已在新
+// schema 上运行，唯一没就绪的是静态站容器（例如发布锁/静态资源异常）。
+// 这种单容器故障可以靠重启 web 修掉，而整库回滚会因为旧镜像
+// 无法连接新 schema 直接把站点打进 manual_intervention。
+// 放行时必须留下告警，让后台页面能看到「有容器没起来」。
+func (m *Manager) tolerateSwitchingWaitFailure(waitErr, healthErr error) bool {
+	if waitErr == nil {
+		return true
+	}
+	if healthErr != nil {
+		return false
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.state.Operation.Warning = safeOperationError(waitErr)
+	m.appendLogLocked(PhaseSwitching,
+		"静态站容器未在等待窗口内就绪，但后端与数据库已就绪；保留新版本并继续，站点内容由发布流程补齐")
+	_ = m.saveStateLocked()
+	return true
 }
 
 func (m *Manager) failWithoutRollback(phase Phase, err error) {

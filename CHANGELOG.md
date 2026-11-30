@@ -1,3 +1,30 @@
+## v1.8.7.2-mc-r3
+
+修复升级失败后无法自动回退、以及静态站容器异常拖垮整次升级的两个缺陷。
+r2 在生产上已跑通到 `switching`，但 `mc-web` 因发布锁残留反复重启，
+`--wait` 超时后触发整库回滚，旧镜像连不上新 schema，最终落到
+`manual_intervention` 且站点不可用。根因有三处，均已修复。
+
+- **发布锁改用内核 flock**：`canvas-web-entrypoint.sh` 原来用 `mkdir` 目录
+  实现发布互斥。进程被 SIGKILL / OOM / 断电时锁目录不会释放，之后每次启动
+  都 `mkdir: File exists` 直接 `exit 1`，容器进入无限重启。改为 `flock`
+  文件描述符锁，进程一死内核立即释放；同时兼容并清理旧版目录锁、清理被
+  中断的 `.canvas-stage.*` 暂存目录。BusyBox 的 `flock` 不支持 `-w`，
+  用 `-n` 在超时窗口内轮询（`CANVAS_WEB_PUBLISH_LOCK_TIMEOUT`，默认 120 秒）。
+- **回滚能真正恢复栈外数据库**：`restoreDatabase` 此前仍硬编码
+  `compose exec postgres`，多商户栈的 PostgreSQL 在栈外容器里，回滚必然报
+  `service "postgres" is not running`。备份与恢复改为共用同一套定位逻辑；
+  同时去掉 `dropdb`/`createdb`，改用 `pg_restore --clean --if-exists
+  --single-transaction`，避免在共用实例上 DROP DATABASE 丢属主与扩展配置。
+- **静态站未就绪不再触发整库回滚**：`compose up --wait` 因任一容器不健康而
+  整体失败，但此时后端往往已经接管流量、迁移也已成功。新增
+  `tolerateSwitchingWaitFailure`：后端健康则保留新版本并记录 `warning`，
+  只有后端本身不可用才回滚。回滚不再把「单容器故障」升级成「整站不可用」。
+- **Operate 状态新增 `warning` 字段**，静态站未就绪时后台页面可见。
+- **CI 新增 `Container entrypoint checks`**：对入口脚本做 `shellcheck`，
+  并用 `.github/scripts/test_canvas_web_entrypoint.sh` 覆盖干净目录、旧版目录
+  锁残留、stage 残留、真实锁争用四种场景，防止锁实现回退。
+
 ## v1.8.7.2-mc-r2
 
 修复后台「立即更新」在多商户栈上的一系列阻断点，使整条升级链路可用。
