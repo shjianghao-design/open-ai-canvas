@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -216,7 +217,14 @@ func (c *pluginRuntime) bootstrapBuiltInPlugins() error {
 		hash := official.hash
 		record.History, err = retainRequestPackage(record, manifest, hash)
 		if err != nil {
-			return err
+			// 官方插件的权威来源是镜像自带的包，不是数据卷里的历史记录。
+			// 升级到新镜像后内置包摘要会变，旧记录因此报「同版本不同摘要」；
+			// 这是历史数据与新镜像的正常差异，绝不能让它挡住整个后端启动
+			// （一旦启动失败，升级就卡在滚动重启，站点直接不可用）。
+			// 降级为告警并丢弃历史记录，让新包重新登记。
+			slog.Warn("官方插件历史记录与新包不一致，已按镜像内置包重建",
+				"plugin", id, "version", manifest.Metadata.Version, "error", err)
+			record.History = nil
 		}
 		record.Withdrawn = false
 		packageName := hash + ".yingce-plugin"
