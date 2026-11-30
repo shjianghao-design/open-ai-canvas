@@ -1,3 +1,23 @@
+## v1.8.7.2-mc-r2
+
+修复后台「立即更新」在多商户栈上的一系列阻断点，使整条升级链路可用。
+
+- **Compose 服务清单可配置**：pull/stop/start 曾硬编码 backend、web、
+  yingce-agent，多商户栈没有 agent 服务，升级在拉镜像阶段即中止。
+  新增 `CANVAS_UPDATER_COMPOSE_SERVICES`。
+- **私有仓资源改走 API**：`raw.githubusercontent.com` 与
+  `github.com/releases/download` 对细粒度 PAT 恒返回 404，目标 Compose 与
+  Release 资产一律改为 `api.github.com` 的 contents / assets 端点。
+- **下载超时改为 context 驱动**：移除 `http.Client.Timeout`（它覆盖读取整个
+  body 的时间，数十 MB 二进制在慢链路上必然超时），只保留
+  `ResponseHeaderTimeout`。
+- **栈外数据库备份**：多商户栈复用主栈的 PostgreSQL 容器，compose 里没有
+  postgres 服务。新增 `CANVAS_UPDATER_DATABASE_SERVICE=container:<name>`，
+  通过 `docker exec` 完成 pg_dump。
+- **官方插件摘要冲突不再阻断启动**：升级换镜像后内置包摘要必然变化，旧记录
+  会让 `bootstrapBuiltInPlugins` 报错并使后端反复重启。改为告警并按镜像
+  内置包重建历史。
+
 ## v1.8.7.2-mc-r1
 
 多租户系统整体升级到上游 v1.8.7.2 基线，含全新前端与后端能力。
