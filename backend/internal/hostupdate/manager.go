@@ -553,24 +553,46 @@ func (m *Manager) failWithRollback(cause error, targetVersion string, backup Bac
 	m.runRollback(targetVersion, backup, true)
 }
 
+// runRollback 是两段式的，不能一口气把配置和数据库都推回旧状态。
+//
+// schema 是单向升级的：迁移一旦跑完，旧程序会因为「数据库结构版本高于
+// 程序支持版本」直接拒绝启动。因此「把 .env 换回旧镜像」和「把数据
+// 还原到旧 schema」必须同时成立才有意义。早先的顺序是先换 .env/compose
+// 再 restoreDatabase，一旦还原失败就留在「旧镜像 + 新 schema」，
+// 站点从「单个容器没起来」变成「整体不可用 + 人工介入」。
+//
+// 现在的顺序：
+//  1. 停机
+//  2. 先在停机状态下还原数据库（此时配置还没动，失败也无副作用）
+//  3. 还原成功 → 才切回旧 compose/env → 用旧镜像启动
+//  4. 还原失败 → 保持新 compose/env 不动 → 继续用新镜像启动
+//     这样至少站点还是可用的，只是没能退回旧版本，明确标记人工介入。
 func (m *Manager) runRollback(targetVersion string, backup Backup, automatic bool) {
 	var failures []error
 	if err := m.compose(m.composePath(), targetVersion, 5*time.Minute, nil, "stop", "web", "backend"); err != nil {
 		failures = append(failures, err)
 	}
-	if _, err := os.Stat(m.previousComposePath()); err == nil {
-		if err := replaceFile(m.previousComposePath(), m.composePath(), 0o600); err != nil {
-			failures = append(failures, fmt.Errorf("恢复旧 Compose 配置：%w", err))
-		}
-	}
-	if _, err := os.Stat(m.previousEnvPath()); err == nil {
-		if err := replaceFile(m.previousEnvPath(), m.envPath(), 0o600); err != nil {
-			failures = append(failures, fmt.Errorf("恢复旧部署环境：%w", err))
-		}
-	}
+
+	// 先还原数据库。失败时保留新版本，绝不把配置切回旧镜像。
+	keptNewVersion := false
 	if err := m.restoreDatabase(backup); err != nil {
-		failures = append(failures, err)
+		keptNewVersion = true
+		failures = append(failures, fmt.Errorf("还原数据库失败，已保留新版本程序：%w", err))
 	}
+
+	if !keptNewVersion {
+		if _, err := os.Stat(m.previousComposePath()); err == nil {
+			if err := replaceFile(m.previousComposePath(), m.composePath(), 0o600); err != nil {
+				failures = append(failures, fmt.Errorf("恢复旧 Compose 配置：%w", err))
+			}
+		}
+		if _, err := os.Stat(m.previousEnvPath()); err == nil {
+			if err := replaceFile(m.previousEnvPath(), m.envPath(), 0o600); err != nil {
+				failures = append(failures, fmt.Errorf("恢复旧部署环境：%w", err))
+			}
+		}
+	}
+
 	started := true
 	if err := m.compose(m.composePath(), targetVersion, m.config.StepTimeout, nil, "up", "-d", "--pull", "never", "--remove-orphans", "--wait", "--wait-timeout", "600"); err != nil {
 		started = false
@@ -590,7 +612,12 @@ func (m *Manager) runRollback(targetVersion string, backup Backup, automatic boo
 	if rollbackErr != nil {
 		m.state.Operation.Phase = PhaseManualIntervention
 		m.state.Operation.RollbackError = safeOperationError(rollbackErr)
-		m.appendLogLocked(PhaseManualIntervention, "自动回退未能完成，需要人工介入")
+		if keptNewVersion {
+			m.appendLogLocked(PhaseManualIntervention,
+				"数据库未能还原到旧版本，配置保持在新版本；站点应以新版本继续运行，请人工确认后再处理")
+		} else {
+			m.appendLogLocked(PhaseManualIntervention, "自动回退未能完成，需要人工介入")
+		}
 	} else {
 		m.state.Operation.Phase = PhaseRolledBack
 		m.state.Operation.RollbackError = ""
