@@ -53,6 +53,8 @@ func (w *taskWorkerCoordinator) start(ctx context.Context) {
 	s.startSiteTrafficCleanup(ctx)
 	s.startProviderCancellationReconciliation(ctx)
 	s.startBillingReviewAudit(ctx)
+	s.startMerchantReconciliation(ctx)
+	s.startAgentMemoryCompactScheduler()
 	s.runWorkerLoop(func(ctx context.Context) {
 		slots := make(chan struct{}, maxChannelConcurrencyLimit)
 		dispatch := func() {

@@ -71,6 +71,7 @@ type PublicAuthSettings struct {
 	OIDCEnabled           bool `json:"oidcEnabled"`
 	EmailEnabled          bool `json:"emailEnabled"`
 	EmailCodeRequired     bool `json:"emailCodeRequired"`
+	GoogleEnabled         bool `json:"googleEnabled"`
 	// EmailRequired：注册必须填写邮箱；EmailVerificationRequired：注册必须先通过验证码。
 	EmailRequired             bool   `json:"emailRequired"`
 	EmailVerificationRequired bool   `json:"emailVerificationRequired"`
@@ -158,6 +159,7 @@ func (s *Service) PublicAuthSettings() (*PublicAuthSettings, error) {
 		EmailCodeRequired:         registration.verificationRequired() && (p.EmailRegistration || p.SMSAndEmailRegistration),
 		EmailRequired:             registration.emailRequired(),
 		EmailVerificationRequired: registration.verificationRequired(),
+		GoogleEnabled:             s.GoogleEnabled(),
 		AgreementTitle:            agreementTitle,
 		AgreementContent:          agreementContent,
 		LoginMode:                 normalizeLoginMode(registration.LoginMode),
@@ -338,6 +340,7 @@ func (s *Service) Register(req RegisterRequest) (*AuthSessionResult, error) {
 	if err := s.host.EnsureSignupBonus(user.ID); err != nil {
 		return nil, err
 	}
+	// 推广码绑定（主线）：仅当邀请码有效时执行，失败不影响注册。
 	if count > 0 {
 		s.host.BindReferral(user.ID, req.ReferralCode)
 	}
@@ -346,6 +349,11 @@ func (s *Service) Register(req RegisterRequest) (*AuthSessionResult, error) {
 		method = "wechat"
 	}
 	event := NewLoginLog(method, "registration", req.LoginContext)
+	// 商户归属（多商户栈）：无条件执行，失败必须中断注册，
+	// 否则会产生无归属客户，后续下单无法确定收佣商户。
+	if err := s.host.EnsureMerchantAssignment(user.ID, req.LoginContext.SourceSiteID); err != nil {
+		return nil, err
+	}
 	result, err := s.createAuthSession(&user, event)
 	if err != nil {
 		return nil, s.recordLoginFailure(event, err)
@@ -401,6 +409,10 @@ func (s *Service) Login(req LoginRequest) (result *AuthSessionResult, err error)
 	user.LastLoginAt = &now
 	user.UpdatedAt = now
 	if err := s.repo.UpdateUserLoginTime(user.ID, now); err != nil {
+		return nil, err
+	}
+	// 注册赠送积分在注册链路发放（Register），登录不再重复确保，避免同一用户被算两次。
+	if err := s.host.EnsureMerchantAssignment(user.ID, req.LoginContext.SourceSiteID); err != nil {
 		return nil, err
 	}
 	return s.createAuthSession(user, event)
@@ -518,20 +530,29 @@ func (s *Service) CurrentUser(cookieValue string) (*model.User, error) {
 }
 
 // 认证响应只补充当前用户自己的第三方公开身份，不把身份表或密钥字段暴露给其他列表接口。
+// 一个用户可能同时绑定多个第三方身份（例如先微信登录后又绑定 Google），
+// 这里按固定优先级取第一个命中的身份作为展示来源，保证同一用户每次返回稳定。
+var publicIdentityProviders = []string{"linuxdo", "google", "wechat"}
+
 func (s *Service) PublicAuthUser(user *model.User) (AuthUser, error) {
 	result := AuthUser{User: *user}
 	if user.AvatarMode == "custom" {
 		result.AvatarURL = profileAvatarURL(user)
 	}
-	identity, err := s.repo.UserIdentityForUser(user.ID, "linuxdo")
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		identity, err = s.repo.UserIdentityForUser(user.ID, "wechat")
+	var identity *model.UserIdentity
+	for _, provider := range publicIdentityProviders {
+		found, err := s.repo.UserIdentityForUser(user.ID, provider)
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return result, nil
+			continue
 		}
+		if err != nil {
+			return AuthUser{}, err
+		}
+		identity = found
+		break
 	}
-	if err != nil {
-		return AuthUser{}, err
+	if identity == nil {
+		return result, nil
 	}
 	if user.AvatarMode == "" {
 		result.AvatarURL = identity.AvatarURL

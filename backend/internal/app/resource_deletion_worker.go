@@ -20,6 +20,7 @@ func (s *Service) startResourceDeletionWorker(ctx context.Context) {
 		s.drainResourceDeletionJobs(32)
 		s.cleanupExpiredTeamAssetPublications()
 		s.cleanupStaleAnnouncementImageDrafts()
+		s.cleanupStaleCanvasWorkflowCoverDrafts()
 		s.cleanupExpiredArchivedAssets()
 		s.cleanupDetachedResources()
 		ticker := time.NewTicker(15 * time.Second)
@@ -34,6 +35,7 @@ func (s *Service) startResourceDeletionWorker(ctx context.Context) {
 				s.cleanupExpiredTeamAssetPublications()
 				if time.Since(lastPeriodicCleanup) >= time.Hour {
 					s.cleanupStaleAnnouncementImageDrafts()
+					s.cleanupStaleCanvasWorkflowCoverDrafts()
 					s.cleanupExpiredArchivedAssets()
 					s.cleanupDetachedResources()
 					lastPeriodicCleanup = time.Now()

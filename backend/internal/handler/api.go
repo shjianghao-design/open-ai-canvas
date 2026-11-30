@@ -31,6 +31,12 @@ func RegisterCanvasAPI(api *gin.RouterGroup, svc *service.Service) {
 	RegisterAdminSystemPerformanceRoutes(api, svc)
 	RegisterAnnouncementRoutes(api, svc)
 	RegisterFinanceRoutes(api, svc)
+	RegisterMerchantAdminRoutes(api, svc)
+	RegisterMerchantRoutes(api, svc)
+	// M5 追加：跨商户站点审核队列（/api/admin/merchant-sites）。
+	registerMerchantSiteAdminQueueRoutes(api, svc)
+	RegisterMerchantAgentRoutes(api, svc)
+	RegisterSiteRoutes(api, svc)
 	RegisterCreationRoutes(api, svc)
 	RegisterPaymentRoutes(api, svc)
 	RegisterReferralRoutes(api, svc)
@@ -66,6 +72,8 @@ func RegisterCanvasAPI(api *gin.RouterGroup, svc *service.Service) {
 	projectAPI.Use(RequireFeature(svc, service.FeatureShortDrama))
 	RegisterProjectRoutes(projectAPI, svc)
 	RegisterCanvasShareRoutes(api, svc)
+	RegisterCanvasWorkflowRoutes(api, svc)
+	RegisterCanvasWorkflowAdminRoutes(api, svc)
 }
 
 func RegisterOpenAPIRoutes(api *gin.RouterGroup) {

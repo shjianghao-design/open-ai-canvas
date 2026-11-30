@@ -138,10 +138,23 @@ func (r *Repository) SaveCanvasWithSnapshot(project *model.CanvasProject, snapsh
 					found[id] = struct{}{}
 				}
 			}
+			// 预镜像里已经存在的引用若对应资源已被硬删除，属于历史遗留损坏：放行并且不写快照
+			// 引用表，否则画布会被这条引用永久锁死（每次保存都在历史核对处 409）。
+			damagedPreimage := make(map[string]struct{})
+			if snapshot != nil {
+				if refs, refErr := assets.CollectDocumentResourceReferences(snapshot.PayloadJSON); refErr == nil {
+					for _, ref := range refs {
+						damagedPreimage[ref.ResourceID] = struct{}{}
+					}
+				}
+			}
 			missingIDs := make([]string, 0)
 			allowDamagedPreimage := snapshot != nil && (snapshot.Reason == "before_resource_repair" || snapshot.Reason == "before_restore")
 			for _, id := range requiredIDs {
 				if _, exists := found[id]; !exists {
+					if _, grandfathered := damagedPreimage[id]; grandfathered {
+						continue
+					}
 					if allowDamagedPreimage && !slices.Contains(currentResourceIDs, id) {
 						continue
 					}
@@ -177,12 +190,11 @@ func (r *Repository) SaveCanvasWithSnapshot(project *model.CanvasProject, snapsh
 				}
 				return &CanvasHistoryResourceMissingError{ResourceIDs: missingIDs, References: missingRefs}
 			}
-			if allowDamagedPreimage {
-				resourceIDs = slices.DeleteFunc(slices.Clone(resourceIDs), func(id string) bool {
-					_, exists := found[id]
-					return !exists
-				})
-			}
+			// 快照引用表只记录库内真实存在的资源：被放行的历史失效引用不写表。
+			resourceIDs = slices.DeleteFunc(slices.Clone(resourceIDs), func(id string) bool {
+				_, exists := found[id]
+				return !exists
+			})
 		}
 		if !capture {
 			return nil

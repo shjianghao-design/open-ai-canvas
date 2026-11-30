@@ -20,7 +20,13 @@ type Host interface {
 	DecryptSecret(value string) (string, error)
 	SettingsEncryptionKey() ([]byte, error)
 	BrandName() string
+	// PublicBaseURL 是站点对外可访问的根地址（不含尾斜杠），用于拼装第三方回调 URL。
+	// 为空表示部署方未配置，此时调用方应退化为相对路径。
+	PublicBaseURL() string
 	EnsureSignupBonus(userID string) error
+	// EnsureMerchantAssignment 注册链路归属：新客户默认归平台自营商户。
+	// 幂等；失败时注册必须显式失败，避免产生无归属客户。
+	EnsureMerchantAssignment(userID string, sourceSiteID string) error
 	// BindReferral 记录注册来源推广码；推广码无效或写入失败不影响注册。
 	BindReferral(inviteeID string, code string)
 	RecordActivity(userID string, event string, count int)
@@ -37,11 +43,13 @@ func (nopHost) EncryptSecret(value string) (string, error) {
 func (nopHost) DecryptSecret(value string) (string, error) {
 	return value, nil
 }
-func (nopHost) SettingsEncryptionKey() ([]byte, error) { return nil, nil }
-func (nopHost) BrandName() string                      { return DefaultBrandName }
-func (nopHost) EnsureSignupBonus(string) error         { return nil }
-func (nopHost) BindReferral(string, string)            {}
-func (nopHost) RecordActivity(string, string, int)     {}
+func (nopHost) SettingsEncryptionKey() ([]byte, error)        { return nil, nil }
+func (nopHost) BrandName() string                             { return DefaultBrandName }
+func (nopHost) PublicBaseURL() string                         { return "" }
+func (nopHost) EnsureSignupBonus(string) error                { return nil }
+func (nopHost) EnsureMerchantAssignment(string, string) error { return nil }
+func (nopHost) BindReferral(string, string)                   {}
+func (nopHost) RecordActivity(string, string, int)            {}
 func (nopHost) AllowRequest(context.Context, string, int, time.Duration) (bool, error) {
 	return true, nil
 }
@@ -60,6 +68,11 @@ type Service struct {
 	libtv               *libTVRuntime
 	sms                 SMSDelivery
 	wechatHTTPClient    *http.Client
+	// wechatToken 缓存微信服务端 access_token。微信同一 AppID 的 token 是全局单例，
+	// 重复获取会让旧 token 失效，因此必须串行化并复用。
+	wechatToken wechatTokenState
+	// googleKeys 缓存 Google id_token 验签所需的公钥（JWKS）。
+	googleKeys googleKeyCache
 }
 
 // SetTurnstileHTTPClient is intended for tests and controlled embedders. The

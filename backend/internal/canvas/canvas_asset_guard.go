@@ -24,7 +24,18 @@ type MediaAssetReference struct {
 // a persisted canvas may only point at an uploaded Resource through an Asset
 // owned by the same user. The client writes Assets before canvases, so rejecting
 // an incomplete pair prevents a durable Resource-only (ghost capacity) state.
+// ValidateCanvasMediaAssets 严格模式：没有基线文档时，任何失效引用都会被拒绝。
 func (s *Service) ValidateCanvasMediaAssets(userID string, raw json.RawMessage) error {
+	return s.ValidateCanvasMediaAssetsWithPrevious(userID, raw, nil)
+}
+
+// ValidateCanvasMediaAssetsWithPrevious 以库内既有文档为基线执行同一套守卫，只拦截本次
+// 变更新引入的失效引用。资源被硬删除后客户端没有入口摘掉节点上的旧引用，严格校验
+// 无法阻止已经发生的损坏，只会让整张画布在之后每一次编辑都 409。previous 为空时等同于
+// 严格模式，新建画布和显式修复仍按严格规则处理。
+//（增量编辑路径由 repairPurgedCanvasMediaReferences 摘引用，本函数覆盖整篇覆盖保存路径。）
+func (s *Service) ValidateCanvasMediaAssetsWithPrevious(userID string, raw, previous json.RawMessage) error {
+	grandfatheredResources, grandfatheredBindings := canvasGrandfatheredReferences(previous)
 	var identity struct {
 		ID string `json:"id"`
 	}
@@ -106,6 +117,10 @@ func (s *Service) ValidateCanvasMediaAssets(userID string, raw json.RawMessage) 
 	missing := make([]assets.DocumentResourceReference, 0)
 	for _, reference := range allResourceReferences {
 		if _, exists := readyResources[reference.ResourceID]; !exists {
+			// 预镜像已经引用过同一资源：损坏发生在这次写入之前，放行以免画布被永久锁死。
+			if _, grandfathered := grandfatheredResources[reference.ResourceID]; grandfathered {
+				continue
+			}
 			reference.Source = "current"
 			missing = append(missing, reference)
 		}
@@ -115,6 +130,9 @@ func (s *Service) ValidateCanvasMediaAssets(userID string, raw json.RawMessage) 
 	}
 
 	for _, reference := range references {
+		if _, grandfathered := grandfatheredBindings[canvasBindingKey(reference)]; grandfathered {
+			continue
+		}
 		if reference.AssetID == "" {
 			allowed := officialResources[reference.ResourceID]
 			if !allowed {
@@ -142,6 +160,41 @@ func (s *Service) ValidateCanvasMediaAssets(userID string, raw json.RawMessage) 
 		}
 	}
 	return nil
+}
+
+// canvasGrandfatheredReferences 取出库内既有文档里已经存在的失效线索：按资源 ID 记录，
+// 以及按「素材 + 资源」绑定记录。media 节点上的 assetId 可能同样指向已被删除的素材行，
+// 只放行资源而不放行绑定会让这类画布继续卡在「尚未进入素材库」上。
+func canvasGrandfatheredReferences(previous json.RawMessage) (map[string]struct{}, map[string]struct{}) {
+	resources := map[string]struct{}{}
+	bindings := map[string]struct{}{}
+	if len(previous) == 0 {
+		return resources, bindings
+	}
+	if references, err := assets.CollectDocumentResourceReferences(string(previous)); err == nil {
+		for _, reference := range references {
+			resources[reference.ResourceID] = struct{}{}
+		}
+	}
+	if references, err := MediaAssetReferences(previous); err == nil {
+		for _, reference := range references {
+			bindings[canvasBindingKey(reference)] = struct{}{}
+		}
+	}
+	return resources, bindings
+}
+
+func canvasBindingKey(reference MediaAssetReference) string {
+	return reference.AssetID + "\x00" + reference.ResourceID
+}
+
+// canvasPreviousPayload 返回库内既有画布文档，供素材守卫区分「历史遗留的失效引用」和
+// 「本次变更新引入的失效引用」。
+func canvasPreviousPayload(project *model.CanvasProject) json.RawMessage {
+	if project == nil || strings.TrimSpace(project.PayloadJSON) == "" {
+		return nil
+	}
+	return json.RawMessage(project.PayloadJSON)
 }
 
 func canvasMediaAssetsPendingError() *kernel.AppError {

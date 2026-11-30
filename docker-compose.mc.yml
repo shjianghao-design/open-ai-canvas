@@ -1,0 +1,115 @@
+# 多商户版（M5）独立栈 — 与现有单用户栈完全隔离
+# 项目名：mc-v1    容器前缀：mc-
+# 端口：web 3200（现有 3000 不动）
+# 数据库：复用 postgres 实例，独立 database open_ai_canvas_mc
+# 存储：复用 MinIO 实例与 bucket，配置随库副本继承
+name: mc-v1
+
+services:
+  backend:
+    image: ${CANVAS_BACKEND_IMAGE:?请先配置 CANVAS_BACKEND_IMAGE}
+    container_name: mc-backend
+    environment:
+      CANVAS_BACKEND_ADDR: ":8080"
+      CANVAS_BACKEND_DATA_DIR: /data
+      CANVAS_AUTO_MIGRATE: "false"
+      CANVAS_SHUTDOWN_TIMEOUT: 10m
+      CANVAS_DATABASE_DRIVER: postgres
+      DATABASE_URL: postgresql://open_ai_canvas:${MC_PG_PASSWORD}@open-ai-canvas-postgres-1:5432/open_ai_canvas_mc?sslmode=disable
+      REDIS_URL: redis://mc-redis:6379/0
+      CANVAS_WORKER_CONCURRENCY: "8"
+      CANVAS_CHANNEL_CONCURRENCY: "4"
+      CANVAS_REGISTRATION_ENABLED: "true"
+      CANVAS_ALLOW_PRIVATE_UPSTREAMS: "true"
+      CANVAS_ALLOWED_PRIVATE_UPSTREAM_HOSTS: "10.10.10.10,10.10.10.11,172.17.0.1"
+      CANVAS_CORS_ORIGINS: https://creart.vip,https://www.creart.vip
+      CANVAS_PUBLIC_BASE_URL: https://creart.vip
+      CANVAS_LOG_LEVEL: info
+      CANVAS_LOG_FORMAT: text
+      GIN_MODE: release
+      # 后台在线更新：指向宿主机上 mc 栈专属的 updater 实例。
+      # 不设这两个变量时后端回落到 /run/open-ai-canvas-updater/updater.sock
+      # （主栈的 socket），但那个 socket 没挂进本容器，会判定「未安装」。
+      CANVAS_UPDATER_SOCKET: /run/mc-v1-updater/updater.sock
+      CANVAS_UPDATER_TOKEN: ${MC_UPDATER_TOKEN}
+    volumes:
+      - mc-backend-data:/data
+      # Host Updater 的 Unix Socket。只读挂载：容器内只需要 dial 它，
+      # 不需要写。路径必须与 CANVAS_UPDATER_SOCKET 一致。
+      - /run/mc-v1-updater:/run/mc-v1-updater:ro
+    networks:
+      mc-net:
+      canvas-shared:
+        # 显式别名：不指定时 Docker 会把服务名 `backend` 也注册到共享网络，
+        # 与主栈 open-ai-canvas-backend-1 的别名冲突，导致主栈 web 有一半概率
+        # 把请求打到本容器上（本栈代码没有 Host Updater，更新页会显示未安装）。
+        aliases:
+          - mc-backend
+    depends_on:
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  redis:
+    image: redis:7.4-alpine
+    container_name: mc-redis
+    command: ["redis-server", "--appendonly", "yes", "--appendfsync", "everysec"]
+    volumes:
+      - mc-redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks:
+      - mc-net
+    restart: unless-stopped
+
+  # 数据库迁移服务。updater 的迁移阶段执行 `compose run --rm migrate`，
+  # 没有这个服务时更新会在迁移步骤直接失败。
+  # CANVAS_AUTO_MIGRATE 是 false（后端启动不自动迁移），所以这一步是必需的。
+  migrate:
+    image: ${CANVAS_BACKEND_IMAGE:?请先配置 CANVAS_BACKEND_IMAGE}
+    container_name: mc-migrate
+    entrypoint: ["migrate-schema"]
+    command: ["up"]
+    environment:
+      CANVAS_BACKEND_DATA_DIR: /data
+      CANVAS_DATABASE_DRIVER: postgres
+      DATABASE_URL: postgresql://open_ai_canvas:${MC_PG_PASSWORD}@open-ai-canvas-postgres-1:5432/open_ai_canvas_mc?sslmode=disable
+    volumes:
+      - mc-backend-data:/data
+    networks:
+      mc-net:
+      canvas-shared:
+        aliases:
+          - mc-migrate
+    restart: "no"
+
+  web:
+    image: ${CANVAS_WEB_IMAGE:?请先配置 CANVAS_WEB_IMAGE}
+    container_name: mc-web
+    ports:
+      # 绑内网 IP：Cloudflare 隧道在 10.10.10.12，需跨主机访问；不暴露到公网
+      - "10.10.10.11:3200:3000"
+    volumes:
+      - mc-web-data:/usr/share/nginx/html
+    depends_on:
+      backend:
+        condition: service_started
+    networks:
+      - mc-net
+    restart: unless-stopped
+
+volumes:
+  mc-backend-data:
+  mc-redis-data:
+  mc-web-data:
+
+networks:
+  mc-net:
+    name: mc-v1-net
+    driver: bridge
+  canvas-shared:
+    name: open-ai-canvas_default
+    external: true

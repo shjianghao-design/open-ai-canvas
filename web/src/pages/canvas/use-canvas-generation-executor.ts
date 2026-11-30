@@ -116,6 +116,10 @@ export function useCanvasGenerationExecutor({
                         message.info(translate("canvasPage.generation.mergedNodeNoRegenerate"));
                         return;
                     }
+                    if (sourceNode?.metadata?.workflowGenerationWarning) {
+                        message.warning(`该工作流节点暂不可执行：${sourceNode.metadata.workflowGenerationWarning}`);
+                        return;
+                    }
                     // 与提示词面板同一来源：第一张上游参考图决定未选尺寸时的默认比例。
                     const referenceImageSize = mode === "image" ? canvasReferenceImageDimensions(nodeId, nodesRef.current, connectionsRef.current) : undefined;
                     let generationConfig = buildGenerationConfig(effectiveConfig, sourceNode, mode, undefined, false, referenceImageSize);

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 
@@ -13,7 +14,11 @@ import (
 	"gorm.io/gorm"
 )
 
-const CurrentSchemaVersion int64 = 110
+// CurrentSchemaVersion 是程序支持的最高 schema 版本。
+//
+// 122 = 上游 1.8.7.2 主线 110 + 多商户 12 个迁移（111-122）。
+// 多商户功能最初占用 75-86，与上游 1.8.7.2 的 75-86 撞号；合并后统一顺延到 111 之后。
+const CurrentSchemaVersion int64 = 122
 
 const baselineSchemaChecksum = "sha256:open-ai-canvas-schema-v1-20260830"
 const schemaMigrationAppliedAtIndexChecksum = "sha256:schema-migrations-applied-at-index-v2-20260830"
@@ -398,6 +403,52 @@ var schemaMigrations = []migration{
 		}
 		return reconcileAgentStorageUsage(tx)
 	}},
+
+	// 以下 12 项是多商户栈（mc）专属迁移，合并上游 1.8.7.2 后统一顺延编号。
+	//
+	// 它们在 1.7.2 多商户分支上原占用 75-86，与上游 1.8.7.2 的 75-86 完全撞号
+	// （上游同名区间是 user_groups_pricing_currency … ark_asset_groups）。
+	// schema_migrations 以 version 为主键：若沿用旧编号，上游迁移会因「已应用」被跳过，
+	// 或校验和/名称不匹配导致启动直接失败。因此整体顺延到 111-122，checksum 同步改。
+	// 旧库（记录着 75-86 商户账本）由 relocateLegacyMerchantLedger 在迁移前归档清理。
+	{version: 111, name: "canvas_workflow_templates", checksum: "sha256:canvas-workflow-templates-v111-20261027", apply: migrateCanvasWorkflowTemplates},
+	{version: 112, name: "canvas_workflow_versioning", checksum: "sha256:canvas-workflow-versioning-v112-20261027", apply: migrateCanvasWorkflowVersioning},
+	{version: 113, name: "canvas_workflow_catalog_metadata", checksum: "sha256:canvas-workflow-catalog-metadata-v113-20261027", apply: func(tx *gorm.DB) error {
+		if err := tx.AutoMigrate(&model.CanvasWorkflowTemplate{}, &model.CanvasWorkflowVersion{}, &model.CanvasWorkflowCoverDraft{}); err != nil {
+			return err
+		}
+		if err := tx.Exec("UPDATE canvas_workflow_templates SET draft_description = description WHERE COALESCE(draft_description, '') = '' AND COALESCE(description, '') <> ''").Error; err != nil {
+			return err
+		}
+		return tx.Exec(`UPDATE canvas_workflow_versions
+			SET description = COALESCE(NULLIF(description, ''), (SELECT description FROM canvas_workflow_templates WHERE canvas_workflow_templates.id = canvas_workflow_versions.template_id))
+			WHERE COALESCE(description, '') = ''`).Error
+	}},
+	// 冷备：官方线已用到 77，本项从自有分支前移，编号顺延到 78。
+	{version: 114, name: "resource_cold_backup", checksum: "sha256:resource-cold-backup-v114-20261022", apply: func(tx *gorm.DB) error {
+		// AutoMigrate 只补新列，不改动既有列定义；resources 表新增 cold_backup_status。
+		return tx.AutoMigrate(&model.Resource{})
+	}},
+	// 内置模板的示例素材从 PNG 换成 WebP（251MB -> 15.8MB），代码里的新路径只对
+	// 全新安装生效：存量库的 revision 已 >1，ensureOneBuiltinCanvasWorkflow 出于
+	// 保护管理员改动不会再覆盖，模板详情会一直指向已不存在的 .png 而整片空白。
+	// 这里只做机械的路径改写，不改动任何提示词、参数或布局。
+	{version: 115, name: "canvas_workflow_sample_assets_webp", checksum: "sha256:canvas-workflow-sample-assets-webp-v115-20261028", apply: migrateCanvasWorkflowSampleAssetsToWebP},
+	// 以下 7 个是多商户栈（mc）专属迁移。
+	//
+	// 版本号从 80 起：多商户分支最初占用 62-67，与主线 62-67（drama_* / storage_products /
+	// resource_offload_jobs / drama_segment_mode / referral_center）撞号。撞号的后果不是
+	// 报错而是静默错乱——schema_migrations 以 version 为主键，主线的 62 先落库后，多商户的
+	// 62 会被判定「已应用」直接跳过，商户表永远建不出来，启动时 CurrentSchemaVersion 校验
+	// 却因为 MAX(version) 达标而放行，直到第一次访问商户接口才炸 relation does not exist。
+	// 因此必须跳到主线尾部之后重新编号，且 checksum 同步改，避免旧库把新版本当成已应用。
+	{version: 116, name: "merchant_tenancy_base", checksum: "sha256:merchant-tenancy-base-v116-20261102", apply: migrateMerchantTenancyBase},
+	{version: 117, name: "merchant_product_offering", checksum: "sha256:merchant-product-offering-v117-20261102", apply: migrateMerchantProductOffering},
+	{version: 118, name: "merchant_commission_ledger", checksum: "sha256:merchant-commission-ledger-v118-20261102", apply: migrateMerchantCommissionLedger},
+	{version: 119, name: "merchant_reconciliation_result", checksum: "sha256:merchant-reconciliation-result-v119-20261102", apply: migrateMerchantReconciliation},
+	{version: 120, name: "merchant_agent_program", checksum: "sha256:merchant-agent-program-v120-20261102", apply: migrateMerchantAgent},
+	{version: 121, name: "merchant_site_domain_global", checksum: "sha256:merchant-site-domain-global-v121-20261102", apply: migrateMerchantSiteDomainGlobal},
+	{version: 122, name: "merchant_site_custom_domain", checksum: "sha256:merchant-site-custom-domain-v122-20261104", apply: migrateMerchantSiteCustomDomain},
 }
 
 func migrateAPILogGenerationContent(tx *gorm.DB) error {
@@ -1286,6 +1337,9 @@ func MigrateSchema(db *gorm.DB) error {
 		if err := normalizeLegacyWorkbenchMigration(tx); err != nil {
 			return err
 		}
+		if err := relocateLegacyMerchantLedger(tx); err != nil {
+			return err
+		}
 		plan, err := migrationsForDatabase(tx)
 		if err != nil {
 			return err
@@ -1601,4 +1655,124 @@ func migrateDramaSegmentRevision(tx *gorm.DB) error {
 		return err
 	}
 	return tx.Model(&model.DramaJob{}).Where("status IN ?", []string{"queued", "running"}).Updates(map[string]any{"status": "canceled", "error": "任务合同升级，原任务保留，需人工核对", "finished_at": time.Now()}).Error
+}
+
+var canvasWorkflowSamplePNGRef = regexp.MustCompile(`(/workflow-samples-reference[0-9]*/[^"]*?)\.png"`)
+
+var canvasWorkflowSamplePNGMime = regexp.MustCompile(`("mimeType"\s*:\s*)"image/png"`)
+
+func rewriteCanvasWorkflowSampleAssets(raw string) string {
+	if !strings.Contains(raw, "/workflow-samples-reference") {
+		return raw
+	}
+	out := canvasWorkflowSamplePNGRef.ReplaceAllString(raw, `$1.webp"`)
+	// 这些载荷里的 image/png 只对应示例素材，路径改了 MIME 必须同步改。
+	out = canvasWorkflowSamplePNGMime.ReplaceAllString(out, `$1"image/webp"`)
+	return out
+}
+
+func migrateCanvasWorkflowSampleAssetsToWebP(tx *gorm.DB) error {
+	var templates []model.CanvasWorkflowTemplate
+	if err := tx.Select("id", "draft_json").Find(&templates).Error; err != nil {
+		return err
+	}
+	for _, item := range templates {
+		updated := rewriteCanvasWorkflowSampleAssets(item.DraftJSON)
+		if updated == item.DraftJSON {
+			continue
+		}
+		if err := tx.Model(&model.CanvasWorkflowTemplate{}).Where("id = ?", item.ID).
+			Update("draft_json", updated).Error; err != nil {
+			return err
+		}
+	}
+
+	var versions []model.CanvasWorkflowVersion
+	if err := tx.Select("id", "payload_json").Find(&versions).Error; err != nil {
+		return err
+	}
+	for _, item := range versions {
+		updated := rewriteCanvasWorkflowSampleAssets(item.PayloadJSON)
+		if updated == item.PayloadJSON {
+			continue
+		}
+		if err := tx.Model(&model.CanvasWorkflowVersion{}).Where("id = ?", item.ID).
+			Update("payload_json", updated).Error; err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func migrateCanvasWorkflowTemplates(tx *gorm.DB) error {
+	return tx.AutoMigrate(&model.CanvasWorkflowTemplate{})
+}
+
+func migrateCanvasWorkflowVersioning(tx *gorm.DB) error {
+	if err := tx.AutoMigrate(&model.CanvasWorkflowTemplate{}, &model.CanvasWorkflowVersion{}, &model.CanvasWorkflowImport{}); err != nil {
+		return err
+	}
+	// 旧数据回填：payload_json -> draft_json + 一条 v1 快照。
+	// 旧列已从模型移除，这里用原生 SQL 读取，避免依赖已删除的结构体字段。
+	type legacyRow struct {
+		ID        string
+		Slug      string
+		Published bool
+		Payload   string
+	}
+	var legacy []legacyRow
+	if tx.Migrator().HasColumn("canvas_workflow_templates", "payload_json") {
+		if err := tx.Raw("SELECT id, slug, published, COALESCE(payload_json, '') AS payload FROM canvas_workflow_templates WHERE COALESCE(draft_json, '') = '' AND COALESCE(payload_json, '') <> ''").Scan(&legacy).Error; err != nil {
+			return err
+		}
+	}
+	for index := range legacy {
+		item := legacy[index]
+		payload := item.Payload
+		if err := tx.Model(&model.CanvasWorkflowTemplate{}).Where("id = ?", item.ID).Updates(map[string]any{
+			"draft_json": payload,
+			"enabled":    true,
+			"revision":   1,
+		}).Error; err != nil {
+			return err
+		}
+		if !item.Published {
+			continue
+		}
+		var existing int64
+		if err := tx.Model(&model.CanvasWorkflowVersion{}).Where("template_id = ?", item.ID).Count(&existing).Error; err != nil {
+			return err
+		}
+		if existing > 0 {
+			continue
+		}
+		version := model.CanvasWorkflowVersion{
+			ID:          kernel.NewID(),
+			TemplateID:  item.ID,
+			Version:     1,
+			PayloadJSON: payload,
+			NodeCount:   canvasWorkflowNodeCount(payload),
+			CreatedAt:   time.Now(),
+		}
+		if err := tx.Create(&version).Error; err != nil {
+			return err
+		}
+		if err := tx.Model(&model.CanvasWorkflowTemplate{}).Where("id = ?", item.ID).Updates(map[string]any{
+			"latest_version_id": version.ID,
+			"version":           1,
+		}).Error; err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func canvasWorkflowNodeCount(payload string) int {
+	var document struct {
+		Nodes []any `json:"nodes"`
+	}
+	if err := json.Unmarshal([]byte(payload), &document); err != nil {
+		return 0
+	}
+	return len(document.Nodes)
 }

@@ -35,6 +35,9 @@ import {
     PanelLeftOpen,
     PersonStanding,
     PlugZap,
+    GitBranch,
+    Handshake,
+    Store,
     RadioTower,
     RefreshCw,
     Rows3,
@@ -101,6 +104,10 @@ const adminNavigation: AdminNavigationGroup[] = [
         label: "用户与运营",
         items: [
             { path: "/admin/users", keywords: "账号 用户 权限 封禁 密码", label: "用户管理", shortLabel: "用户", icon: <UsersRound className="size-4" /> },
+            // 多租户（mc）：商户、代理申请、工作流模板
+            { path: "/admin/merchants", keywords: "商户 站点 域名 归属", label: "商户管理", shortLabel: "商户", icon: <Store className="size-4" /> },
+            { path: "/admin/merchant-applications", keywords: "代理 加盟 审核 子域名", label: "代理审核", shortLabel: "代理", icon: <Handshake className="size-4" /> },
+            { path: "/admin/workflows", keywords: "工作流 模板 版本", label: "工作流模板", shortLabel: "模板", icon: <GitBranch className="size-4" /> },
             { path: "/admin/user-groups", keywords: "用户组 倍率 VIP 定价", label: "用户分组", shortLabel: "分组", icon: <Crown className="size-4" /> },
             { path: "/admin/credit-operations", keywords: "积分 余额 账务 退款", label: "积分运营", shortLabel: "积分", icon: <Coins className="size-4" /> },
             { path: "/admin/payments", keywords: "支付 充值 订单 商品 支付宝 微信", label: "支付充值", shortLabel: "支付", icon: <CreditCard className="size-4" /> },

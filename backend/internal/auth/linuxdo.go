@@ -141,7 +141,7 @@ func (s *Service) LinuxDOEnabled() bool {
 	return err == nil && setting.Enabled
 }
 
-func (s *Service) BeginLinuxDOLogin(nextPath string, acceptedTerms bool) (string, error) {
+func (s *Service) BeginLinuxDOLogin(nextPath string, acceptedTerms bool, sourceSiteID string) (string, error) {
 	count, err := s.repo.UserCount()
 	if err != nil {
 		return "", err
@@ -156,7 +156,7 @@ func (s *Service) BeginLinuxDOLogin(nextPath string, acceptedTerms bool) (string
 	if !setting.Enabled {
 		return "", kernel.Forbidden("Linux.do 登录尚未启用")
 	}
-	return s.beginLinuxDOAuthorization(setting, &model.OAuthState{NextPath: safeOAuthNext(nextPath), AcceptedTerms: acceptedTerms})
+	return s.beginLinuxDOAuthorization(setting, &model.OAuthState{NextPath: safeOAuthNext(nextPath), AcceptedTerms: acceptedTerms, SourceSiteID: sourceSiteID})
 }
 
 func (s *Service) BeginLinuxDOReauthentication(actor *model.User, cookie string) (string, error) {
@@ -347,6 +347,10 @@ func (s *Service) finishOAuthLogin(state *model.OAuthState, event *model.LoginLo
 	loginLogUser(event, user)
 	if user.Status != model.UserStatusActive {
 		return nil, kernel.Forbidden("该账号已被禁用")
+	}
+	// 注册赠送积分由注册链路统一发放，登录/绑定链路不再重复确保。
+	if err := s.host.EnsureMerchantAssignment(user.ID, state.SourceSiteID); err != nil {
+		return nil, err
 	}
 	now := time.Now()
 	user.LastLoginAt = &now

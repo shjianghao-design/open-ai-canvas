@@ -460,6 +460,17 @@ func (r *Repository) settleBillingOrder(id string, providerRequestID string, aud
 					return err
 				}
 			}
+			// M4 佣金补齐（token 实测分支）：佣金口径按实际结算额 actual（差额退回部分
+			// 不产生佣金）。order 已被上面的 Updates 写入 ActualAmountMicrocredits=actual，
+			// 钩子内 BuildCommissionLedger 读 order.ActualAmountMicrocredits，与本口径一致。
+			// 佣金失败向上传播回滚整个结算事务（与固定请求分支同一事务语义）。
+			// 先把实测字段同步回内存，再按库内结算额生成佣金。
+			if err := reloadBillingOrder(tx, &order); err != nil {
+				return err
+			}
+			if err := r.settleCommissionInTx(tx, &order); err != nil {
+				return err
+			}
 			return nil
 		}
 		actual := order.AmountMicrocredits
@@ -544,6 +555,16 @@ func (r *Repository) settleBillingOrder(id string, providerRequestID string, aud
 					return err
 				}
 			}
+			// M4 佣金补齐（音频/媒体时长分支）：佣金口径按实测时长结算额 actual，
+			// 差额退回部分不产生佣金。order 已被 Updates 写入 ActualAmountMicrocredits=actual
+			// 与 Quantity=实测秒数，钩子读取的正是这两个实测字段。
+			// 先把实测字段同步回内存，再按库内结算额生成佣金。
+			if err := reloadBillingOrder(tx, &order); err != nil {
+				return err
+			}
+			if err := r.settleCommissionInTx(tx, &order); err != nil {
+				return err
+			}
 			return nil
 		}
 		updated := billingAccountQuery(tx, order).
@@ -569,6 +590,15 @@ func (r *Repository) settleBillingOrder(id string, providerRequestID string, aud
 			orderUpdates["provider_request_id"] = providerRequestID
 		}
 		if err := updateBillingOrderState(tx, order, orderUpdates); err != nil {
+			return err
+		}
+		// M4：结算成功即同事务生成佣金（商户快照订单才有；幂等键防重）。
+		// 佣金失败不阻断结算本身（订单已实际消费），错误记入订单 error 字段供补记。
+		// 先把实测字段同步回内存，再按库内结算额生成佣金。
+		if err := reloadBillingOrder(tx, &order); err != nil {
+			return err
+		}
+		if err := r.settleCommissionInTx(tx, &order); err != nil {
 			return err
 		}
 		return tx.Create(&model.CreditLedgerEntry{
@@ -849,6 +879,20 @@ func updateBillingOrderState(tx *gorm.DB, order model.BillingOrder, updates map[
 	if result.RowsAffected != 1 {
 		return ErrBillingStateConflict
 	}
+	return nil
+}
+
+// reloadBillingOrder 把刚落库的订单字段同步回内存。
+//
+// updateBillingOrderState 的 order 参数是值传递（内部 Model(&BillingOrder{}) 更新），
+// 不会回写调用方；而佣金钩子要读 ActualAmountMicrocredits / Quantity 这些实测字段，
+// 必须以库内值为准，否则佣金会按预授权额（甚至 0）计算。
+func reloadBillingOrder(tx *gorm.DB, order *model.BillingOrder) error {
+	fresh := model.BillingOrder{}
+	if err := tx.First(&fresh, "id = ?", order.ID).Error; err != nil {
+		return err
+	}
+	*order = fresh
 	return nil
 }
 

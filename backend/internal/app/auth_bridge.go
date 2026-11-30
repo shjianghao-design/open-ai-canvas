@@ -2,6 +2,8 @@ package app
 
 import (
 	"context"
+	"os"
+	"strings"
 	"time"
 
 	"yingce/backend/internal/auth"
@@ -30,6 +32,13 @@ type (
 	LinuxDOSettingRequest       = auth.LinuxDOSettingRequest
 	PublicLinuxDOSetting        = auth.PublicLinuxDOSetting
 	LinuxDOCallbackResult       = auth.OAuthCallbackResult
+	WeChatSettingRequest        = auth.WeChatSettingRequest
+	PublicWeChatSetting         = auth.PublicWeChatSetting
+	WeChatQRCode                = auth.WeChatQRCode
+	WeChatLoginStatus           = auth.WeChatLoginStatus
+	GoogleSettingRequest        = auth.GoogleSettingRequest
+	PublicGoogleSetting         = auth.PublicGoogleSetting
+	GoogleCallbackResult        = auth.GoogleCallbackResult
 	LibTVSettingRequest         = auth.LibTVSettingRequest
 	PublicLibTVSetting          = auth.PublicLibTVSetting
 	LibTVConnectStartRequest    = auth.LibTVConnectStartRequest
@@ -90,6 +99,20 @@ func (h authHost) BrandName() string {
 	return h.svc.appearanceBrandName()
 }
 
+// PublicBaseURL 用于拼装第三方登录回调地址。优先取管理员在存储设置里配置的
+// 公网访问地址，其次取环境变量；两者都没有时返回空，由调用方退化为相对路径。
+func (h authHost) PublicBaseURL() string {
+	if h.svc == nil {
+		return ""
+	}
+	if _, setting, err := h.svc.readOSSSetting(); err == nil {
+		if value := strings.TrimSpace(setting.PublicBaseURL); value != "" {
+			return strings.TrimRight(value, "/")
+		}
+	}
+	return strings.TrimRight(strings.TrimSpace(os.Getenv("CANVAS_PUBLIC_BASE_URL")), "/")
+}
+
 func (h authHost) EnsureSignupBonus(userID string) error {
 	if h.svc == nil {
 		return nil
@@ -97,6 +120,17 @@ func (h authHost) EnsureSignupBonus(userID string) error {
 	return h.svc.ensureSignupBonus(userID)
 }
 
+// EnsureMerchantAssignment 注册后把用户归属到平台自营商户（多商户栈）。
+// 代理子域注册走的是另一条路径，归属到对应代理商户。
+func (h authHost) EnsureMerchantAssignment(userID string, sourceSiteID string) error {
+	if h.svc == nil {
+		return nil
+	}
+	_, err := h.svc.repo.AssignUserToPlatformMerchant(nil, userID, sourceSiteID)
+	return err
+}
+
+// BindReferral 绑定推广关系（主线推广中心）。
 func (h authHost) BindReferral(inviteeID string, code string) {
 	if h.svc == nil {
 		return
@@ -212,6 +246,15 @@ func (s *Service) SendRegistrationEmailCode(rawEmail string) error {
 	return s.authDomain().SendRegistrationEmailCode(rawEmail)
 }
 
+// AgentApprovedEmailBodyForApp / AgentRejectedEmailBodyForApp 代理审核通知邮件正文。
+func AgentApprovedEmailBodyForApp(brandName string, applicantName string, domain string, vipBps int64) string {
+	return auth.AgentApprovedEmailBody(brandName, applicantName, domain, vipBps)
+}
+
+func AgentRejectedEmailBodyForApp(brandName string, applicantName string, reason string) string {
+	return auth.AgentRejectedEmailBody(brandName, applicantName, reason)
+}
+
 func (s *Service) VerifyRegistrationEmailCode(email string, rawCode string) (*model.EmailVerificationCode, error) {
 	return s.authDomain().VerifyRegistrationEmailCode(email, rawCode)
 }
@@ -228,8 +271,8 @@ func (s *Service) LinuxDOEnabled() bool {
 	return s.authDomain().LinuxDOEnabled()
 }
 
-func (s *Service) BeginLinuxDOLogin(nextPath string, acceptedTerms bool) (string, error) {
-	return s.authDomain().BeginLinuxDOLogin(nextPath, acceptedTerms)
+func (s *Service) BeginLinuxDOLogin(nextPath string, acceptedTerms bool, sourceSiteID string) (string, error) {
+	return s.authDomain().BeginLinuxDOLogin(nextPath, acceptedTerms, sourceSiteID)
 }
 
 func (s *Service) CompleteLinuxDOLogin(stateValue string, code string, cookieValue string, contexts ...LoginContext) (*LinuxDOCallbackResult, error) {
@@ -242,6 +285,54 @@ func (s *Service) BeginOIDCLogin(ctx context.Context, next string, acceptedTerms
 
 func (s *Service) CompleteOIDCLogin(ctx context.Context, state, code string, login LoginContext) (*auth.OAuthCallbackResult, error) {
 	return s.authDomain().CompleteOIDCLogin(ctx, state, code, login)
+}
+
+func (s *Service) AdminWeChatSetting(actor *model.User) (*PublicWeChatSetting, error) {
+	return s.authDomain().AdminWeChatSetting(actor)
+}
+
+func (s *Service) UpdateWeChatSetting(actor *model.User, req WeChatSettingRequest) (*PublicWeChatSetting, error) {
+	return s.authDomain().UpdateWeChatSetting(actor, req)
+}
+
+func (s *Service) WeChatEnabled() bool {
+	return s.authDomain().WeChatEnabled()
+}
+
+func (s *Service) BeginWeChatLogin(ctx context.Context, nextPath string, acceptedTerms bool, sourceSiteID string) (*WeChatQRCode, error) {
+	return s.authDomain().BeginWeChatLogin(ctx, nextPath, acceptedTerms, sourceSiteID)
+}
+
+func (s *Service) WeChatLoginStatus(ctx context.Context, loginToken string, contexts ...LoginContext) (*WeChatLoginStatus, error) {
+	return s.authDomain().WeChatLoginStatus(ctx, loginToken, contexts...)
+}
+
+func (s *Service) VerifyWeChatSignature(signature, timestamp, nonce, echostr string) (string, error) {
+	return s.authDomain().VerifyWeChatSignature(signature, timestamp, nonce, echostr)
+}
+
+func (s *Service) HandleWeChatEvent(ctx context.Context, raw []byte) error {
+	return s.authDomain().HandleWeChatEvent(ctx, raw)
+}
+
+func (s *Service) AdminGoogleSetting(actor *model.User) (*PublicGoogleSetting, error) {
+	return s.authDomain().AdminGoogleSetting(actor)
+}
+
+func (s *Service) UpdateGoogleSetting(actor *model.User, req GoogleSettingRequest) (*PublicGoogleSetting, error) {
+	return s.authDomain().UpdateGoogleSetting(actor, req)
+}
+
+func (s *Service) GoogleEnabled() bool {
+	return s.authDomain().GoogleEnabled()
+}
+
+func (s *Service) BeginGoogleLogin(nextPath string, acceptedTerms bool, sourceSiteID string) (string, error) {
+	return s.authDomain().BeginGoogleLogin(nextPath, acceptedTerms, sourceSiteID)
+}
+
+func (s *Service) CompleteGoogleLogin(ctx context.Context, stateValue, code string, contexts ...LoginContext) (*GoogleCallbackResult, error) {
+	return s.authDomain().CompleteGoogleLogin(ctx, stateValue, code, contexts...)
 }
 
 func (s *Service) AdminLibTVSetting(actor *model.User) (*PublicLibTVSetting, error) {

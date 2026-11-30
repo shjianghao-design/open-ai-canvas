@@ -830,6 +830,13 @@ func (s *Service) newBillingOrderWithPriceTierAt(pricedAt time.Time, userID stri
 			return nil, err
 		}
 	}
+	snapshotCreditCost(order, tier, requestedQuantity, tokenEstimate)
+	// M3 商户报价快照：商品被商户授权销售时，按归属商户报价 + VIP 折扣重算计费；
+	// 未授权商品走平台原价（OwnerMerchantID 为空 = 平台自营原价订单，M4 不计佣）；
+	// 停用商户/商品下架/报价未生效 → 显式拒绝下单（F1 整改）。
+	if err := s.applyMerchantOfferPricing(order, userID); err != nil {
+		return nil, err
+	}
 	return order, nil
 }
 
@@ -908,6 +915,50 @@ func groupTierPricesWithPolicy(policy CreditPolicy, access *userGroupAccess, ite
 		*pair.target = converted
 	}
 	return pricing, prices, nil
+}
+
+// applyMerchantOfferPricing 尝试按客户归属商户的报价覆盖平台原价。
+// 回退平台原价（返回 nil）：无归属记录（历史用户）、商品未授权给归属商户。
+// 拒绝下单（返回错误）：归属商户停用、商品下架（授权禁用/报价停用）、
+// 报价未生效（未定价或低于供货价残留）——避免按错误价格成交。
+func (s *Service) applyMerchantOfferPricing(order *model.BillingOrder, userID string) error {
+	if order == nil || userID == "" || order.ChannelModelID == "" {
+		return nil
+	}
+	assignment, err := s.repo.UserMerchantAssignment(userID)
+	if err != nil {
+		return nil // 无归属记录（历史用户）→ 平台原价
+	}
+	// M4：按用户 VIP 档位取折扣（0=无档位无折扣）。
+	// gorm 命名策略：VIPLevel → v_ip_level 列。Select 用了别名 vip_level，
+	// 扫描目标必须是同名结构体字段，不能直接扫 model.User（其字段映射到 v_ip_level），
+	// 否则别名列扫不进 VIPLevel，档位恒为 0，VIP 折扣永远不生效。
+	vipLevel := 0
+	var vipRow struct {
+		VIPLevel int `gorm:"column:vip_level"`
+	}
+	if err := s.repo.DB().Model(&model.User{}).
+		Select("v_ip_level AS vip_level").
+		Where("id = ?", userID).
+		Scan(&vipRow).Error; err == nil {
+		vipLevel = vipRow.VIPLevel
+	}
+	quote, err := s.MerchantQuoteForOrder(assignment.MerchantID, "", "", order.ChannelModelID, vipLevel)
+	if err != nil {
+		// 未授权（含授权记录不存在）→ 平台原价；其余校验失败 → 拒绝下单。
+		if errors.Is(err, repository.ErrMerchantGrantNotFound) {
+			return nil
+		}
+		var authErr *AuthError
+		if errors.As(err, &authErr) && strings.Contains(err.Error(), "未授权") {
+			return nil
+		}
+		return err
+	}
+	if quote == nil {
+		return nil
+	}
+	return ApplyMerchantQuote(order, quote)
 }
 
 func (s *Service) channelModelPriceTierForBilling(channelModel model.ChannelModel, priceTierID string, capability string, intents ...ModelRequestIntent) (*model.ChannelModelPriceTier, error) {

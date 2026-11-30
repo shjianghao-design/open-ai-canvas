@@ -1,3 +1,123 @@
+## v1.7.2-mc-r7
+
+修复拉镜像阶段对「精简部署」不成立的问题。
+
+- `startUpdate` 硬编码 `compose pull backend web yingce-agent`。多商户栈只有
+  backend/web/migrate，没有 yingce-agent，更新在 pulling 阶段直接失败：
+  `no such service: yingce-agent`。
+- 新增 `CANVAS_UPDATER_COMPOSE_SERVICES`（逗号分隔，默认
+  `backend,web,yingce-agent` 保持主栈行为），`pull` 用这个列表。
+- `stop` 阶段只停 web/backend，两个栈都有这两个服务，未改。
+
+## v1.7.2-mc-r6
+
+修复备份阶段对「复用外部数据库实例」的部署不成立的问题。
+
+- `createBackup` 硬编码 `compose exec -T postgres pg_dump`。多商户栈与主栈共用
+  一个 PG 容器，自己 compose 里没有 `postgres` 服务，更新在 backing_up 阶段
+  直接失败：`service "postgres" is not running`。
+- 新增 `CANVAS_UPDATER_DATABASE_SERVICE`：默认 `postgres`（行为不变）；
+  配成 `container:<容器名>` 时改用 `docker exec` 直接进容器，绕开 compose 的
+  服务查找。
+- 新增 `CANVAS_UPDATER_DATABASE_USER` / `CANVAS_UPDATER_DATABASE_NAME`，
+  留空仍回落到 `.env` 的 `POSTGRES_USER` / `POSTGRES_DB`。
+- 抽出 `dumpDatabase` 承载两种模式。
+
+## v1.7.2-mc-r5
+
+修复 Release 资产下载在私有仓库下同样失效的问题，与 r4 的 compose 下载是同一类缺陷。
+
+- `downloadReleaseAsset` 直连 `github.com/<repo>/releases/download/...`，私有仓库
+  匿名一律 404，带 `Authorization` 头也不被接受。自更新（`CANVAS_UPDATER_SELF_UPDATE=true`）
+  在私有仓库下必然失败。
+- 新增 `resolveAssetAPIURL`：先按 tag 查 release 拿到 asset id，再走
+  `/releases/assets/<id>`（支持 Bearer，并 302 到带签名的临时地址）。
+- 抽出 `getAssetBytes` 统一发请求；非 200 时读掉 64KB 上限再关闭，复用连接。
+- 直链失败且未配 token 时保持原有报错语义，不改变公开仓库的行为。
+
+## v1.7.2-mc-r4
+
+修复 updater 在私有仓库下无法拉取目标 Compose 的缺陷。r3 把三个部署配置故障修好后，
+更新仍卡在「下载目标 Compose 返回 HTTP 404」，根因在 updater 自己的代码。
+
+- `prepareTargetCompose` 只请求 `raw.githubusercontent.com` 且**不带任何认证头**。
+  raw 域名不接受 `Authorization`，私有仓库在 raw 上一律 404——带 token 也是 404。
+  仓库私有化后，这个 404 与「文件真的不存在」完全无法区分，排查成本很高。
+- 新增 `fetchTargetCompose`：先走 raw（公开仓库免认证、响应快），失败后回落到
+  GitHub Contents API（`/repos/{repo}/contents/{path}?ref={tag}`，支持 Bearer 认证），
+  用 `Accept: application/vnd.github.raw` 直接取原始内容。
+- 抽出 `getComposeBytes` 统一发请求，两处错误信息都带上 HTTP 状态码，便于定位。
+
+注意：修复在 updater 二进制里，**新镜像不会自动替换宿主机的 updater**。
+升级到 r4 后仍需用 r4 Release 里的 `install-host-updater.sh` 重装宿主机
+`/usr/local/bin/open-ai-canvas-host-updater`，否则更新页跑的仍是旧逻辑。
+
+## v1.7.2-mc-r3
+
+修复 mc 栈后台在线更新页的三个真实故障。r2 的镜像已经正确发布，但更新页仍报错，
+根因都不在镜像本身，而在宿主机的部署配置与仓库缺文件。
+
+- 新增 `docker-compose.mc.yml`：updater 更新时按 `CANVAS_UPDATER_COMPOSE_FILE`
+  从仓库 raw 拉目标 compose，mc 栈配置指向这个文件名，但仓库里从来没有过它，
+  更新在 preflight 阶段直接报「下载目标 Compose 返回 HTTP 404」。
+- `image` 改为 `${CANVAS_*_IMAGE}` 变量引用：updater 通过 `writeComposeEnvOverride`
+  用临时 env 覆盖镜像，硬编码 `image: open-ai-canvas-mc-backend:1.6.8.14-mc6`
+  会让覆盖完全失效——更新跑完仍是旧镜像，页面却显示成功。
+- 新增 `migrate` 服务：updater 迁移阶段执行 `compose run --rm migrate`，
+  mc 栈原本没有这个服务，更新会在迁移步骤失败。`CANVAS_AUTO_MIGRATE` 是 false，
+  后端启动不自动迁移，这一步是必需的。
+
+配套的宿主机修复（不在此仓库，记录备查）：
+
+- `/opt/mc-v1/.env` 补 `CANVAS_IMAGE_TAG` / `CANVAS_BACKEND_IMAGE` / `CANVAS_WEB_IMAGE`。
+  updater 的 `currentVersion()` 读 `CANVAS_IMAGE_TAG`，为空或 `latest` 就报
+  「CANVAS_IMAGE_TAG 必须固定为发布版本，不能使用 latest」，更新页显示「未识别」。
+- mc 库 `schema_migrations` 的 58–67 与主线撞号（多商户分支早期占用 62–67），
+  新程序启动时 `validateMigrationRecord` 会因名称不一致拒绝启动。已按主线定义
+  重写 58–79 并把商户迁移顺延到 80–85。
+
+## v1.7.2-mc-r2
+
+首个 CI 全绿、镜像真正发布到 GHCR 的版本。r1 的 tag 虽然打了，但质量门禁失败，
+manifest 发布 job 被 skipped，镜像实际没推上去——mc 栈因此一直拿不到可更新版本。
+
+- 修复质量门禁：19 个多商户文件的 gofmt 结果与提交内容不一致（其中 `merchant_agent_routes.go`
+  是 Go 1.19+ 注释列表规则）；`merchant-detail-tabs.tsx` 与 `merchant-dashboard-page.tsx`
+  从 antd 引入 `Empty` 被 `no-restricted-imports` 拦下，改用项目约定的 `EmptyState`。
+- 修复迁移清单漏表（**数据丢失风险**）：`cmd/migrate-sqlite-postgres` 的迁移清单是显式列表，
+  与 `database.Models()` 不同步，13 个商户模型全部漏登记。SQLite→PostgreSQL 迁移会静默丢数据——
+  脚本跑完不报错，商户归属、转属历史、对账结果、站内信全是空的。已按外键依赖顺序补齐。
+- 修复 VIP 档位测试过时：断言 level 4 应被拒绝，但 `AgentVIPLevel = 4` 就是代理商八五折档位，
+  审核通过时由 `inheritAgentVIPLevel` 写入 `users.v_ip_level`。实现允许 0–4 是对的。
+- 修复净收益口径测试未同步：`18ec55b9` 把净收益从「售价 − 供货 − 佣金」改成
+  「实付现金 − 供货 − 佣金」（实付口径，避免把 VIP/代理折扣算成收入），
+  `merchant_m5_reports_test.go` 漏改。
+- 更新页代码仓库兜底不再显示官方仓库名 `ddcat-ai/open-ai-canvas`，改为「未配置（Host Updater 未连接）」。
+
+## v1.7.2-mc-r1
+
+多商户栈首个可在线更新的版本：把多商户分支（M1–M6）并入 v1.7.2 主线，并让镜像名按仓库隔离。
+
+- 代码基线对齐：多商户分支并入主线 123 个提交，保留 M1–M6 全部能力（商户入驻与站点域名、商品授权与报价、消费佣金账本与对账、商户端收益报表、代理商体系）。
+- Schema 重编号：多商户迁移从 62–67 后移到 **80–85**。原编号与主线 62–67（`drama_shot_segments`、`storage_products`、`resource_offload_jobs`、`drama_segment_mode`、`referral_center` 等）撞号，`schema_migrations` 以 version 为主键，撞号会被判定「已应用」静默跳过，商户表永远建不出来，而启动校验因 `MAX(version)` 达标照样放行，直到第一次访问商户接口才报 `relation does not exist`。`CurrentSchemaVersion` 79 → **85**。
+- 删除重复迁移定义：多商户分支原有的 59/60/61 与主线 75/76/77 是同一功能（`canvas_workflow_templates` / `_versioning` / `_catalog_metadata`），函数名与迁移名逐字一致，仅编号不同，合并时删除多商户侧。
+- 镜像名按仓库隔离：CI 的镜像前缀改为取 `github.event.repository.name`，Host Updater 的 `immutableImageRefs` 同步从 repository 推导。此前镜像名硬编码为 `open-ai-canvas-{web,backend,yingce-agent}` 且只取 owner，同一 owner 下主栈与多商户栈会推到完全相同的 GHCR 包互相覆盖；updater 按版本号选镜像，拉到另一条产品线的镜像会因 schema 门禁拒绝启动且无法自愈。现在主栈推 `open-ai-canvas-*`、多商户栈推 `duozuhu-*`，两条线彻底隔离。
+- 注册链路合并：主线推广码绑定（`BindReferral`，条件执行）与多商户商户归属（`EnsureMerchantAssignment`，失败必须中断注册）两段都保留，顺序为「先绑推广、再建归属」。
+- 代理商折扣链路完整：归属建立时同事务继承代理 VIP 档位（`inheritAgentVIPLevel`），`AdminSetUserVIPLevel` 上限放开到 4，避免「规则表有数据但用户档位为 0」导致八五折对任何用户都不生效。
+- 示例素材改用主线 WebP 版：工作区原有的 252MB PNG 旧素材替换为主线 24.9MB / 157 文件的 WebP 版，模板 JSON 一并取主线（路径指向 `.webp`）。
+- golden 快照行尾固定：`backend/internal/app/testdata/agent_tools/*.json` 在 `.gitattributes` 中固定为 LF。`core.autocrlf=true` 会把检出转成 CRLF，而 Go 的 `json.MarshalIndent` 产出 LF，导致 `TestCloudAgentToolSchemaGolden` 在 Windows 必失败、Linux CI 通过。
+- 升级注意：Schema 从 79 升到 85。本版本是多商户栈独立产品线（仓库 `duozuhu`），与主栈 `open-ai-canvas` 的 schema 编号体系不同，**不可交叉升级**。从本栈旧版（62–67 编号）升级时，需先把 `schema_migrations` 里 62–67 的商户记录改为 80–85 并同步 `checksum`，否则迁移器会以「名称/校验和不一致」拒绝启动。
+
+## v1.7.2-topapis-r6
+
+- 修复工作流详情页预览画布的「朦胧感」：分组背板（frame 节点）此前与内容节点按数组顺序渲染，半透明灰底罩在图片/视频上，整块区域发灰、文字发虚。现在背板固定渲染在最底层（z-index 0），去掉半透明填充只留虚线边框，并对指针事件穿透——点击直接作用于内容节点。仅 Web 镜像变更。
+
+## v1.7.2-topapis-r5
+
+- 工作流详情页预览画布自动适配全部节点（fitView）：打开模板详情时按容器尺寸计算缩放与居中偏移，所有节点与连线首屏完整可见，不再需要手动缩小再拖动；窗口尺寸变化时自动跟随，用户手动拖动或缩放后停止自动干预；原「重置视图」按钮改为「适配」，点击重新适配全部节点。仅 Web 镜像变更。
+- 淘宝主图模板素材指针对齐：19 个图片节点的素材引用按源画布做内容级（MD5）匹配重新对齐，修复素材与成片整体错位、两个节点共用同一张图的问题；补齐 3 个缺失素材与成片节点的 `outputResolution=4k`。
+- 新增模板素材内容级回归测试：校验模板图片节点的素材宽高比与节点声明一致（先覆盖 taobao-main-image），防止「文件都在、指针指错」这类错位再次漏过构建。
+
 # CHANGELOG
 ## Unreleased
 
@@ -155,6 +275,35 @@
 - 全站按钮：经典皮肤主按钮改为墨色实底，次要按钮为实体键，去掉渐变与发光；魔法棒图标换成语义图标。
 - 升级注意：数据库 Schema 从 74 升至 77，新增用户分组与分组渠道（75）、Agent 记忆文件与技能发现列（76、77）。升级前备份数据库；受管生产 Compose 会在 Backend 启动前执行迁移，其他部署按流程运行 `migrate-schema up` / `verify`。需同时更新 Web 与 Backend，内置插件随 Backend 启动自动更新。
 
+## v1.7.2-topapis-r4
+
+- 修复素材被删除后整张画布永久无法保存：画布同步接口持续返回 409「画布引用的素材已变化，当前内容未被覆盖，请修复缺失素材后重试」，新建节点、连线、改标题等任何编辑都无法提交。原因是素材库删除一条素材后（`resources` 为硬删除），画布节点上仍留着它的 `storageKey` / `content`，而素材守卫要求文档里每一处引用都必须存在且为 `ready`；客户端没有任何入口摘掉这条失效引用，画布就此永久卡死。现在守卫以库内既有文档为基线，只拦截本次变更新引入的失效引用，历史遗留的失效引用放行。
+- 同一口径下沉到提交流程：历史快照的资源核对不再因预镜像里的失效引用拒绝保存，也不再把这些指向已删资源的引用写进快照关联表；为快照补一次预镜像资源就绪查询。
+- 拦截能力不变：新建画布、从模板导入、以及在已有画布上新引入一个不存在的素材引用仍然返回 409；用户数据不被改写，失效引用原样保留在节点上（仅表现为该节点图片不可显示）。
+- 升级注意：无 Schema 变更，仍为 79；只需更新 Backend 镜像。
+
+## v1.7.2-topapis-r3
+
+- 修复升级后模板图片依旧空白：`v1.7.2-topapis-r2` 把示例素材改成 WebP，但内置模板在库里已存在且 `revision > 1`，出于「保护管理员改动」不会再被代码内容覆盖，存量库的模板详情仍指向已不存在的 `.png`。Schema 79 `canvas_workflow_sample_assets_webp` 就地把模板草稿与版本快照里的示例素材路径和 `mimeType` 改为 WebP，只改机械路径，不动提示词、参数与布局；迁移幂等，可重复执行。
+- 升级注意：Schema 从 78 升到 79。若从 `v1.6.8.x`（自有编号：58 冷备、59–61 工作流）直接升级，必须先把这 4 条历史记录对账到新编号（58→78、59→75、60→76、61→77，并同步 `checksum`），否则迁移器会以「名称/校验和不一致」拒绝启动；对账后 `migrate-schema up` 会补齐官方的 58–74。
+- 运维注意：Schema 变更后需重启 pgbouncer（`docker restart canvas-pgbouncer`）再重启 Backend，否则连接池里的旧执行计划会报 `cached plan must not change result type`，表现为所有需登录的接口 401。
+
+## v1.7.2-topapis-r2
+
+- 内置工作流模板的配图与视频全部恢复显示：12 个模板共 129 处素材引用，实物文件此前从未进入仓库与镜像，模板卡片、列表封面和只读详情因此整片空白。本次把 126 个素材纳入仓库，并按 Web 展示规格重新编码（251MB → 15.8MB）：图片转 WebP（长边上限 1920、保留透明通道），视频转 H.264 并开启 faststart；模板 JSON 的路径与 `mimeType` 同步更新。
+- 修复从模板导入工作流后画布无法保存的问题：同步接口持续返回 409「画布引用的素材已变化，当前内容未被覆盖，请修复缺失素材后重试」。原因是导入时剔除了 `storageKey` 等密文，却保留了指向模板创建者资源库的裸记录 ID，导入方校验必然查不到对应素材。现在这些 ID 与密文一并剔除。
+- 修复工作流只读预览拖拽平移时报 `TypeError: Cannot read properties of null (reading 'originX')`：平移回调把指针起点的读取放进了 React 状态更新函数，指针抬起后该引用已置空；改为在事件回调内先取快照。
+- 新增后端用例比对模板引用与 `web/public` 实体文件，缺任一素材即失败，避免同类问题再次静默上线。
+- 升级注意：无 Schema 变更，仍为 78；需同时更新 Web 与 Backend 镜像，Web 卷中的素材由发布脚本随镜像同步，无需清理旧卷。
+
+## v1.7.2-topapis-r1
+
+- 基线升级到官方 v1.7.2（提交 d77e977a），把我们仓库自有的 25 个提交合并进来，官方功能与我们此前的生产修复同时保留。
+- 新增工作流模板库：前台工作流库（列表、详情预览、一键导入画布、封面与使用指南）、后台模板管理（草稿/发布双态、版本快照与回滚、从画布创建模板、封面裁剪上传）、导入统计与「模板已更新」提示；内置 15 套模板首次访问自动落地。
+- 后端数据库 Schema 升至 78：版本 75 `canvas_workflow_templates` 建模板表，76 `canvas_workflow_versioning` 增加版本快照与导入记录并把可写 `payload_json` 迁到 `draft_json`，77 `canvas_workflow_catalog_metadata` 补草稿简介/使用指南/封面与历史版本回填；版本 78 `resource_cold_backup` 从自有分支顺延接入冷备列。官方已占用 72–74，工作流迁移统一后移，不修改官方既有编号。
+- 合并保留的自有改动：微信服务号扫码登录与 Google OAuth 登录、登录页协议确认；对象存储预签名直传与 S3 分片并发上传；缩略图与 L2/L3 冷备、存量补齐任务；图生图参考图改走 URL 引用；hostupdate 预发布标识按数字比较、OSS delivery 保留现库配置。
+- 升级注意：Schema 58 → 78 跨度较大，升级前必须备份数据库并单独执行 `migrate-schema up`；前后端需同时升级。
+
 ## v1.7.2
 
 - 推广中心：支持邀请链接注册、推广人管理与充值积分返佣；系统设置可选全民推广或指定推广人，并配置返佣比例。
@@ -217,6 +366,128 @@
 - 画布 Agent 步骤卡新增逐步撤销，使用服务端快照回执并拒绝覆盖后续画布编辑；已提交生成任务不可撤销。
 - 后端数据库 Schema 升至 58，新增 Agent 记忆压缩提案及修订记录。升级前备份数据库，并按部署流程执行 `migrate-schema up` / `verify`；不支持通过旧二进制直接回退新 schema。
 - 升级注意：需同时更新 Web 与 Backend；真实模型质量、浏览器端操作及 PostgreSQL 生产迁移未在本次自动化验证中确认。
+## v1.6.8.15-topapis-r1
+
+- 新增「工作流」资源库：前台 `/workflows` 列表与 `/workflows/:slug` 详情。列表支持关键词、分类、媒体类型（图片/视频/音频/文本）筛选，以及「最近更新」「使用最多」排序，每页 30 条；卡片展示封面、节点数、媒体类型与导入次数。
+- 详情页为只读画布预览：节点坐标与连线按模板快照渲染，不允许拖动或改参数；点击「导入我的画布」调用 `POST /api/canvas-workflows/:slug/import`，把模板实例化成一份新的普通画布（新 ID、清空对话会话），用户随后在自己的画布里自由修改。
+- 导入来源被记录到 `canvas_workflow_imports`（模板、版本、用户、画布）：既用于列表页的导入次数排序，也用于后续「模板已更新」的定向提示。
+- 后台新增「工作流模板」管理（`/admin/workflows`）：从现有画布创建模板、编辑草稿、发布、回滚到历史版本、删除，以及草稿封面图上传（`POST /api/admin/canvas-workflow-covers`）与草稿封面读取。
+- 模板改为「草稿 / 发布」双态 + 版本快照：所有写操作只落在 `draft_json`，发布时生成一条 `canvas_workflow_versions` 快照并把线上指针指向该版本；回滚即把指针切回历史快照，线上内容与历史快照都不被覆盖。
+- 已导入过某模板的画布会收到「模板已更新」提示条（`POST /api/canvas-workflows/update-hints` 按导入记录比对版本），可选择把新版本布局应用到自己的画布，或忽略该提示（忽略状态存本地，不打扰同一版本）。
+- 从后台「编辑」进入画布时出现独立操作条：只允许「保存回模板草稿」与「返回后台」，发布动作仍留在后台完成，避免半成品被误上线。
+- 数据库 Schema 58 → 61，新增三个迁移：
+  - v59 `canvas_workflow_templates`：独立建表。不能依赖 v1 的 AutoMigrate —— 已上线库的 v1 早已记录为完成，新增模型不会在那里补建，工作流接口会直接报 relation does not exist。
+  - v60 `canvas_workflow_versioning`：建 `canvas_workflow_versions` 与 `canvas_workflow_imports`，并把旧表 `payload_json` 回填到 `draft_json`、为已发布模板补一条 v1 快照；`enabled` 默认 true，避免升级后模板整批消失。
+  - v61 `canvas_workflow_catalog_metadata`：补 `draft_description` 等目录字段，并回填草稿描述与历史版本描述。
+- 内置 12 套参考工作流模板（电商主图＋详情页套装、服饰场景拍摄、换装视频、数字人带货、商品三视图、TVC 一键出片等），随服务启动幂等导入，分类统一为「参考工作流」。
+- 封面草稿接入资源回收：上传但未发布的封面由资源删除 worker 周期清理（`cleanupStaleCanvasWorkflowCoverDrafts`），避免草稿附件长期占用对象存储。
+- 同时收录两项 2026-10-24 已在生产手工验证、但此前未进仓库的修复，避免本次镜像替换后线上回退：
+  - 大文件分片直传暂时关闭：MinIO RELEASE.2025-07-23 对「query 预签名 UploadPart + 大 body（>64KB）」会挂死 30s 以上，社区版已归档无法升级，`directMultipartThreshold` 抬到 `1<<62` 全走简单 PUT；同时为分片预签名补 `UNSIGNED-PAYLOAD`，将来换回 R2/S3 时可直接恢复。
+  - 渠道代理不再劫持私网目标：渠道 `baseURL` 为内网地址（如 `http://10.10.10.12:18086`）时直连，仅公网目标走渠道代理，修复「配了代理的渠道连自己内网上游报 socks connect: network unreachable」。
+- 升级注意：Schema v58 → v61，升级过程自动回填旧模板内容，无需手工迁移；仍建议按常规在升级前备份数据库。
+
+## v1.6.8.14-topapis-r2
+
+- 大文件上传提速 2.62 倍：超过 6MB 的素材直传改走 S3 分片并发上传。此前浏览器对单个预签名 PUT 只能开一条 TCP 连接，实测长期稳定在约 0.5MB/s（单连接被拥塞窗口卡住，与总带宽无关）；现改为 5MB 分段、4 段并发，每段独立建连。同一份 14.8MB 素材前后连测：单流 26.21s（0.54MB/s）→ 分片 10.01s（1.41MB/s）。
+- 分片合成由服务端完成：complete 阶段由后端 `ListParts` 自行取回各段 ETag 再合成，不要求浏览器回传。原因是对象存储的 CORS 默认不暴露 `ETag` 响应头，前端读不到该值；若依赖前端回传，功能会在浏览器侧静默失败。
+- 前后端可独立升级：init 增加 `multipart` 声明字段，仅当客户端明确表示支持时才返回分片会话，旧前端仍拿到原来的单流预签名地址。因此前后端可任意顺序发布、可单边回滚。
+- 取消与失败路径补齐：分片会话在 abort 时显式 `AbortMultipartUpload`，避免对象存储残留分片持续计费；单段失败自动重试 2 次，只有整段重试耗尽才整体失败。
+- 修复用户端「测试连接」清空存储配置的问题：该接口与管理端保存共用请求结构，但测试 payload 通常只带连接参数、不带 `delivery` 子结构，按零值合并会把库里已配置的 CDN 与鉴权方式清空，表现为「点一次测试连接，图片就挂」。现改为在绑定前探测原始请求体是否携带该字段，未携带时保留现库值；管理端保存路径同步使用同一标记。
+- CDN 回源放行分片列表请求：此前为兼容 Cloudflare 将 HEAD 改写为 GET 而统一剥离 GET 的 `Authorization` 头，导致依赖头鉴权的 `ListParts` 恒返回 403，分片能传完却无法合成。现仅对带 `uploadId` 的 GET 保留鉴权头，其余读请求维持匿名回源，预签名下载不受影响。
+- 升级注意：无数据库结构迁移，Schema 保持 v58。
+
+## v1.6.8.14-topapis-r1
+
+- 修复版本比较把 r10 判成比 r9 旧、导致更新页面看不到新版本的问题：预发布段按 `.`/`-` 切分后，`r10` 与 `r9` 都不是纯数字，会落到字符串比较，而字典序 `"r10" < "r9"` 成立，于是 `v1.6.8.13-topapis-r10` 被判为旧版本，系统更新页面排序后只显示 r9。此前 r2–r9 都是单个数字，字典序恰好等于数值序，所以问题到 r10 才暴露。
+- 修复方式：新增 `comparePreIdentifier`，对「字母前缀 + 数字后缀」的标识符（如 `r10`/`r9`）先比前缀、再按数值比较数字后缀；纯数字仍按数值比较，其他情况保持字符串比较。同时补 `r10 > r9`、`r100 > r99`、`r2 < r10` 等回归用例。
+- 版本号提升到 `v1.6.8.14`：线上 r9 运行的是旧比较逻辑，它同样会把 `v1.6.8.13-topapis-r11` 判为旧版本。只有提升核心版本号才能让新旧两套逻辑都判定为新版本，保证本次修复可以被安装。
+- 同时包含 r10 的图片编辑 URL 改写修复：声明式插件创建路径为 OpenAI 兼容 `/images/edits`、图片模式、无蒙版、参考图全为公网 URL 时，创建请求改写为 `application/json` + `{"image":"<URL>"}`（多图数组）并清空文件段；method/path/query/headers 不变，异步 create→poll 与响应解析不受影响。hydration 同步对这类插件优先签发公网 URL。
+- 升级注意：无数据库结构迁移，Schema 保持 v58。
+
+## v1.6.8.13-topapis-r10
+
+- 修复声明式异步图片编辑插件仍以 multipart 上传参考图的问题：r8/r9 只覆盖手写路径与 `openai-image`/`a6api-image`，而生产实际渠道（`POST /v1/async/images/edits`，Topapis AsyncGW）是独立声明式插件，manifest 声明 `multipart/form-data` + 文件段，宿主只能按声明把参考图读成字节内联上传，请求体因此超过 1 MiB。
+- 新增宿主级通用改写：声明式插件创建路径为 OpenAI 兼容 `/images/edits`、模式为图片、无蒙版、且参考图全部为公网 URL 时，自动把创建请求改写为 `application/json` + `{"image":"<URL>"}`（多图传数组），并清空文件段。method/path/query/headers 保持不变，异步网关的 create→poll 流程与响应解析不受影响。
+- hydration 策略同步扩展：上述声明式图片编辑插件在无蒙版时优先签发对象存储公网 URL，不再把资源读成 Base64 内联；蒙版与本地资源仍走 multipart 字节路径。
+- 新增两个回归测试：URL 参考图断言请求体为 JSON、小于 10 KiB、不含 `data:image/` 或 `base64`；内联参考图断言仍保持 multipart。
+- 升级注意：无数据库结构迁移，Schema 保持 v58。
+
+## v1.6.8.13-topapis-r9
+
+- 修复真实生产渠道 `a6api-image` 仍发送超大 multipart 的问题：r8 只覆盖 `openai-image`，而当前 A6API 渠道由独立声明式接口 `a6api-image` 执行，因此仍把参考图下载为字节后上传。现将 `a6api-image` 纳入对象存储 URL hydration，并在插件分流前使用 `POST /v1/images/edits` + `{"image":"https://..."}` 轻量 JSON 合同。
+- A6API 图片结果显式请求 `response_format=url`，避免 `b64_json` 让响应日志膨胀到数 MB。A6API 返回的约 1 小时临时 CF URL 会由后端立即下载并转存到自有资源存储，画布最终只保留 `/api/resources/<id>/file` 与 `resource:<id>`。
+- 新增 A6API 生产同构回归测试：加载官方声明式插件，断言请求小于 10 KiB、不含 Base64，且临时结果 URL 被下载成待持久化图片内容。
+- 升级注意：无数据库结构迁移，Schema 保持 v58。
+
+## v1.6.8.13-topapis-r8
+
+- 修复 r7 的 URL 引用分支在生产环境不可达：生产会安装 `openai-images` 官方声明式插件，`runImageTask` 原先在 URL 判断前就被插件分流，导致 r7 新增的 `image: "<URL>"` 逻辑没有执行。现将 OpenAI Images 的无蒙版 URL 快速路径前移到插件分流之前，确保对象存储参考图直接发送轻量 JSON。
+- 锁定上游合同为已实测成功的 `POST /v1/images/edits` + `{"image":"https://..."}`；不再由插件生成不兼容的 `images:[{"image_url":"..."}]`。多图仍使用 `image` 数组；蒙版与本地资源继续使用原 multipart 路径。
+- 新增生产同构回归测试：显式加载官方声明式插件，断言最终请求体仅含 URL、不含 `data:image/` 或 `base64`、不含旧 `images` 字段，且小于 10 KiB。
+- 升级注意：无数据库结构迁移，Schema 保持 v58。
+
+## v1.6.8.13-topapis-r7
+
+- 图生图参考图改走 URL 引用，根治大图 524 与慢生成：OpenAI Images 编辑协议（openai-image）在参考图全部带公网 URL 且无蒙版时，改发 JSON {"image":"<URL>"}（多图传数组），由上游自行从 CDN 拉图，请求体从十几 MB 降到几百字节。受控实测（同一张 15.6MB 参考图、同模型同 token）：URL 引用 46 秒成功；multipart 二进制直传被 Cloudflare 524 掐断（127.5s），绕开 CF 直连源站也要 268 秒——222 秒差额即纯上传成本。蒙版编辑仍强制走 multipart 字节路径，不受影响。
+- hydration 层把 openai-image 加入 URL 偏好协议：对象存储资源自动签发上游可读 URL，本地资源仍回退内联，行为向后兼容。
+- 升级注意：无数据库结构迁移，Schema 保持 v58。
+
+## v1.6.8.13-topapis-r6
+
+- 修复缩略图与冷备状态互相覆盖的竞态：缩略图任务完成/失败时改用单列更新（UpdateResourceThumbnail）而非整行 SaveResource。此前缩略图异步任务持有启动时的资源快照，整行回写会把冷备任务刚写好的 cold_backup_status=ready 覆盖回空值——生产实测：冷备文件已完整落盘（114MB），但数据库状态字段被清空，导致 L3 兜底判定失灵。冷备侧此前已用单列更新，本次补齐缩略图侧，双向不再踩踏。
+- 升级注意：无数据库结构迁移，Schema 保持 v58。被覆盖的历史状态可由冷备/缩略图回填任务自动修复（本地文件等长即标 ready，幂等）。
+
+## v1.6.8.13-topapis-r5
+
+- 新增冷备存量补齐任务：BackfillColdBackups 分批（每批 50 条、游标分页）为历史媒体资源补建本地冷备副本，限并发 3（视频对象较大，带宽优先线上），单条失败不中断，支持 context 取消。默认关闭，需设置 CANVAS_COLD_BACKFILL=1 开启，CANVAS_COLD_BACKFILL_DELAY 控制启动延迟（默认 60s）。与缩略图回填分开开关，互不影响。
+- 升级注意：无数据库结构迁移，Schema 保持 v58。
+
+## v1.6.8.13-topapis-r4
+
+- 修复生成图/任务媒体资源不生成缩略图与冷备的问题：此前只有浏览器直传路径（CompleteDirectUpload）挂了缩略图与冷备钩子，模型生成图（图生图、文生图结果）、任务媒体落盘、URL 导入等经由 storeResource 的路径全部漏挂，导致这些资源在画布/素材列表仍加载原图。现统一在 storeResourceWithWriter 就绪后触发，覆盖所有资源来源。
+- 升级注意：无数据库结构迁移，Schema 保持 v58。
+
+## v1.6.8.13-topapis-r3
+
+- 新增 L2 本地冷备（cold backup）：对象存储资源（s3）在上传确认后异步同步一份到服务器本地数据目录 `{DATA_DIR}/resources/{objectKey}`，与缩略图生成并行执行。写入采用 `.tmp` + `rename` 原子方式，本地已存在等长文件则跳过（幂等），超过 512MB 的对象不备份。这样即使 R2 侧因生命周期策略删除对象，素材仍有本地副本。
+- 新增 L3 CDN 兜底读取：资源分发在 Delivery 为 `cdn`/`origin` 且请求头携带 `X-Canvas-Cold-Fallback: 1` 时，先以 5 秒超时 HEAD 探测 CDN 地址；返回 404/403 或探测失败则改为直接读取本地冷备字节返回（响应头 `X-Canvas-Delivery: cold-backup`），本地也没有副本时仍按原逻辑 302 重定向。正常展示路径不带该请求头，零额外延迟。
+- 新增缩略图存量补齐任务：`BackfillResourceThumbnails` 分批（每批 50 条、游标分页）为历史图片补生成缩略图，限并发 4，单条失败不中断，支持 context 取消。默认关闭，需设置 `CANVAS_THUMBNAIL_BACKFILL=1` 开启，`CANVAS_THUMBNAIL_BACKFILL_DELAY` 控制启动延迟（默认 30s）。
+- `resources` 表新增 `cold_backup_status` 字段（none/ready/failed），Schema 升至 v58。
+- 冷备状态更新改用单列更新（`UpdateResourceColdBackup`）而非整行保存，避免与并行的缩略图任务互相覆盖字段。
+- 升级注意：Schema v58 会自动迁移，仅新增一列。存量图片的缩略图需手动开启 `CANVAS_THUMBNAIL_BACKFILL=1` 跑一次；冷备只对升级后新上传的资源自动同步，历史素材需要时另行批量补同步。
+
+## v1.6.8.13-topapis-r2
+
+- 新增画布展示缩略图（thumbnail variant）：图片资源在上传确认后异步生成 512px JPEG 缩略图并写入对象存储，`variant=thumbnail` 请求真正返回缩略图而非回落原图。此前前端画布/素材列表请求缩略图但后端恒定回落原图，打开含上百张图的画布需下载数百 MB 原图。实测 20 张 8–23MB 原图生成缩略图后合计仅 1.06MB（平均 54KB/张），字节量降至 0.45%。
+- 缩略图对象键由原 ObjectKey 派生（同目录 `.thumb.jpg` 后缀），不新增数据库字段之外的路径状态，删除资源目录时自动一并清理；生成失败只标记 `failed` 并回落原图，不影响上传与展示主流程。
+- 资源访问合同新增 `thumbnailWidth`/`thumbnailHeight` 字段，供前端预留占位避免布局抖动。
+- 分发层 `ResolveAccess` 的 `Revision` 纳入 `thumbnailStatus`，缩略图从无到有时会刷新前端缓存的访问地址。
+- 升级注意：无数据库结构迁移（`resources` 表已有 thumbnail* 字段，Schema 保持 v57）。缩略图只对升级后新上传的图片生效；存量图片需重传或另行批量补齐。
+
+## v1.6.8.13-topapis-r1
+
+- 修复对象存储直传在浏览器端被 CORS 拦截导致上传失败：直传 PUT 改用独立 axios 实例（`withCredentials: false`），不再携带站点 Cookie，并统一 `Accept: */*`，避免 `Accept` 进入预检请求头触发失败。此前直传必然失败并回退 multipart，大文件上传耗时数十秒。
+- 直传失败时主动调用 `abort` 释放 pending 记录，并让回退链路换用新幂等键，修复「直传残留 pending → 回退 multipart 命中同一 pending → 持续 409」的上传死锁。
+- 升级注意：无数据库结构迁移，Schema 保持 v57；对象存储 CORS 需允许 `accept` 请求头。
+
+## v1.6.8.12-topapis-r3
+
+- 新增对象存储预签名直传（direct upload）：浏览器先向后端申请签名 PUT URL，再直传 S3 兼容存储（含 Cloudflare R2），最后回执确认落库。文件字节全程不经过应用服务器，绕开反向代理的体积与超时限制，修复大素材上传时客户端 15 秒软超时（`CanvasSyncPendingError`）与素材元数据未落库导致的 `GET /api/assets/:id` 404 循环重试。
+- 直传仅支持 S3 兼容 provider；未配置对象存储或 provider 不匹配时后端明确拒绝，前端自动回退原有分片/multipart 链路，行为向后兼容。
+- 直传上限 512MB，URL 有效期 30 分钟；`complete` 阶段以 HEAD 校验对象已写入且大小一致，避免幽灵资源占用配额。
+- 升级注意：无数据库结构迁移，Schema 保持 v57。
+
+## v1.6.8.12-topapis-r2
+
+- 登录页第三方登录（Google / Linux.do）增加服务协议确认：未同意协议时先弹出协议弹窗，勾选同意后携带 acceptedTerms 继续登录，修复新用户第三方注册被「请先同意服务协议」拦截的问题。
+
+## v1.6.8.12-topapis-r1
+
+- 新增微信服务号「关注即登录」：临时带参二维码、access_token 进程内串行缓存、subscribe/SCAN 事件回调、扫码确认后建会话。
+- 新增 Google OAuth 2.0 登录：id_token 完整验签（RS256 / iss / aud / exp / email_verified），拒绝 alg=none 与 HS256 混淆。
+- 扫码确认态借用 OAuthState.NextPath 存储，不新增数据库列，避免与上游后续 schema 版本校验冲突。
+- 认证响应支持多第三方身份（linuxdo / google / wechat），管理后台新增独立第三方登录配置面板。
+- 升级注意：数据库 Schema 保持 v57，无需迁移；服务器需将 CANVAS_UPDATER_REPOSITORY 指向本仓库，否则在线升级会被上游镜像覆盖。
 
 ## v1.6.8.12
 

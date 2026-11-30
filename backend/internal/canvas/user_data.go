@@ -467,12 +467,13 @@ func (s *Service) upsertUserCanvasProjectWithHistory(userID string, raw json.Raw
 	raw = json.RawMessage(project.PayloadJSON)
 	var audit CanvasSaveAudit
 	err = s.host.WithStorageLock(func() error {
-		if err := s.ValidateCanvasMediaAssets(userID, raw); err != nil {
-			return err
-		}
 		existing, existingErr := s.repo.CanvasProjectForUser(userID, project.ID)
 		if existingErr != nil && !errors.Is(existingErr, gorm.ErrRecordNotFound) {
 			return existingErr
+		}
+		// 整篇覆盖保存：以库内文档为基线，历史遗留的失效引用不阻断保存，新引入的仍然拒绝。
+		if err := s.ValidateCanvasMediaAssetsWithPrevious(userID, raw, canvasPreviousPayload(existing)); err != nil {
+			return err
 		}
 		if err := s.validateNewWorkspaceBindings(userID, existing, raw); err != nil {
 			return err

@@ -1,8 +1,10 @@
 import { Button } from "antd";
-import { ChevronRight, Coins, Gift, LogOut, RefreshCw, Settings, ShieldCheck } from "lucide-react";
+import { ArrowUpRight, ChevronRight, Coins, Gift, Handshake, LogOut, RefreshCw, Settings, ShieldCheck, Store } from "lucide-react";
 import { Link } from "react-router";
 import { useTranslation } from "react-i18next";
 import { currentLocale } from "@/i18n";
+import { useCurrentSite } from "@/hooks/use-current-site";
+import { useMerchantAccess } from "@/hooks/use-merchant-access";
 import { useWalletBalance } from "@/hooks/use-wallet-balance";
 import { useWorkspaceLogout } from "@/hooks/use-workspace-logout";
 import { useUserStore } from "@/stores/use-user-store";
@@ -17,6 +19,11 @@ export function WorkspaceAccountCard({ onWallet, onNavigate }: { onWallet: () =>
     const referralAvailable = useUserStore((state) => state.referralAvailable);
     const { availableMicrocredits, refreshing, refresh } = useWalletBalance(user?.id, creditsEnabled);
     const { handleLogout, loggingOut } = useWorkspaceLogout();
+    // M5：当前域名属于某商户且调用者有管理权限时才显示商户后台入口。
+    const merchantAccess = useMerchantAccess();
+    // 代理商加盟入口：只在平台主域显示，代理子域不再出现「申请代理」。
+    const { site: currentSite } = useCurrentSite();
+    const canApplyAgent = currentSite?.isPlatformSelf === true && !merchantAccess;
     const { t } = useTranslation();
     if (!user) return null;
     const name = user.displayName || user.username;
@@ -56,6 +63,20 @@ export function WorkspaceAccountCard({ onWallet, onNavigate }: { onWallet: () =>
                 </div>
             ) : null}
             <nav className="workspace-account-card-actions" aria-label={t("shell.account.actions")}>
+                {merchantAccess ? (
+                    <Link to="/merchant" onClick={onNavigate}>
+                        <Store aria-hidden />
+                        <span>商户后台</span>
+                        <ArrowUpRight aria-hidden />
+                    </Link>
+                ) : null}
+                {canApplyAgent ? (
+                    <Link to="/agent" onClick={onNavigate}>
+                        <Handshake aria-hidden />
+                        <span>申请成为代理</span>
+                        <ArrowUpRight aria-hidden />
+                    </Link>
+                ) : null}
                 <Link to="/settings?section=profile" onClick={onNavigate}>
                     <Settings aria-hidden />
                     {t("shell.account.settings")}

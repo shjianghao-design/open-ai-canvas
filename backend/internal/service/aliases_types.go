@@ -7,8 +7,9 @@ type AgentAvatarBundleImport = app.AgentAvatarBundleImport
 type Live2DImport = app.Live2DImport
 
 const (
-	WorkbenchKindImage = app.WorkbenchKindImage
-	WorkbenchKindVideo = app.WorkbenchKindVideo
+	WorkbenchKindImage          = app.WorkbenchKindImage
+	WorkbenchKindVideo          = app.WorkbenchKindVideo
+	CanvasWorkflowCoverMaxBytes = app.CanvasWorkflowCoverMaxBytes
 )
 
 type (
@@ -23,6 +24,17 @@ type (
 	EcommerceKnowledgeEvidence             = app.EcommerceKnowledgeEvidence
 	DeleteEcommerceProjectsRequest         = app.DeleteEcommerceProjectsRequest
 	EcommerceRoundImageUpdateRequest       = app.EcommerceRoundImageUpdateRequest
+	CanvasWorkflowTemplateSummary          = app.CanvasWorkflowTemplateSummary
+	CanvasWorkflowTemplateDetail           = app.CanvasWorkflowTemplateDetail
+	AdminCanvasWorkflowSummary             = app.AdminCanvasWorkflowSummary
+	AdminCanvasWorkflowDetail              = app.AdminCanvasWorkflowDetail
+	AdminCanvasWorkflowVersion             = app.AdminCanvasWorkflowVersion
+	AdminCanvasWorkflowDraftRequest        = app.AdminCanvasWorkflowDraftRequest
+	AdminCanvasWorkflowMetaRequest         = app.AdminCanvasWorkflowMetaRequest
+	AdminCanvasWorkflowCreateRequest       = app.AdminCanvasWorkflowCreateRequest
+	AdminCanvasWorkflowPublishRequest      = app.AdminCanvasWorkflowPublishRequest
+	CanvasWorkflowUpdateHint               = app.CanvasWorkflowUpdateHint
+	CanvasWorkflowEditSession              = app.CanvasWorkflowEditSession
 	BindProjectAssetImageRequest           = app.BindProjectAssetImageRequest
 	PaymentOrderQuery                      = app.PaymentOrderQuery
 	PaymentReconciliationQuery             = app.PaymentReconciliationQuery
@@ -226,6 +238,13 @@ type (
 	LinkShotAssetRequest                   = app.LinkShotAssetRequest
 	LinuxDOCallbackResult                  = app.LinuxDOCallbackResult
 	LinuxDOSettingRequest                  = app.LinuxDOSettingRequest
+	WeChatSettingRequest                   = app.WeChatSettingRequest
+	PublicWeChatSetting                    = app.PublicWeChatSetting
+	WeChatQRCode                           = app.WeChatQRCode
+	WeChatLoginStatus                      = app.WeChatLoginStatus
+	GoogleSettingRequest                   = app.GoogleSettingRequest
+	PublicGoogleSetting                    = app.PublicGoogleSetting
+	GoogleCallbackResult                   = app.GoogleCallbackResult
 	LogicalModelQuote                      = app.LogicalModelQuote
 	LogicalModelRequest                    = app.LogicalModelRequest
 	LogicalRouteRequest                    = app.LogicalRouteRequest
@@ -328,6 +347,11 @@ type (
 	RuntimeRequestPolicy                   = app.RuntimeRequestPolicy
 	RuntimeResourcePolicy                  = app.RuntimeResourcePolicy
 	RuntimeTaskPolicy                      = app.RuntimeTaskPolicy
+	MerchantOfferInput                     = app.MerchantOfferInput
+	MerchantApplicationInput               = app.MerchantApplicationInput
+	MerchantApplicationView                = app.MerchantApplicationView
+	ApproveMerchantApplicationInput        = app.ApproveMerchantApplicationInput
+	AgentSubdomainView                     = app.AgentSubdomainView
 	Service                                = app.Service
 	AdminSkillListRequest                  = app.AdminSkillListRequest
 	AdminSkillItem                         = app.AdminSkillItem

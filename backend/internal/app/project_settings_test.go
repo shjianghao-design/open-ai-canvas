@@ -29,6 +29,8 @@ func newProjectSettingsTestService(t *testing.T) (*Service, *gorm.DB) {
 		&model.Announcement{}, &model.AnnouncementImageDraft{},
 		&model.DramaProduction{}, &model.DramaCast{}, &model.DramaEpisode{}, &model.DramaSegment{}, &model.DramaTake{},
 		&model.UserFeedback{},
+		// 资源引用快照会查询模板草稿封面，缺表会直接报 no such table。
+		&model.CanvasWorkflowTemplate{}, &model.CanvasWorkflowVersion{}, &model.CanvasWorkflowImport{}, &model.CanvasWorkflowCoverDraft{},
 	); err != nil {
 		t.Fatal(err)
 	}

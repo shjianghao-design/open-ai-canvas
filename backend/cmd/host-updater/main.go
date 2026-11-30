@@ -103,6 +103,21 @@ func env(key, fallback string) string {
 	return fallback
 }
 
+// envList 读逗号分隔的列表，空项丢弃。全空时返回 nil，由 NewManager 填默认值。
+func envList(key string) []string {
+	raw := strings.TrimSpace(os.Getenv(key))
+	if raw == "" {
+		return nil
+	}
+	items := make([]string, 0, 4)
+	for _, item := range strings.Split(raw, ",") {
+		if trimmed := strings.TrimSpace(item); trimmed != "" {
+			items = append(items, trimmed)
+		}
+	}
+	return items
+}
+
 func envDuration(key string, fallback time.Duration) time.Duration {
 	value := strings.TrimSpace(os.Getenv(key))
 	if value == "" {

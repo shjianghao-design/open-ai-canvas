@@ -471,6 +471,7 @@ export type AuthSettings = VerificationPolicy & {
     linuxdoEnabled: boolean;
     wechatEnabled?: boolean;
     oidcEnabled?: boolean;
+    googleEnabled?: boolean;
     emailEnabled: boolean;
     emailCodeRequired: boolean;
     /** 注册必须填写邮箱。旧服务端未返回时按选填处理。 */
@@ -501,6 +502,35 @@ export function oidcLoginURL(next: string, acceptedTerms: boolean) {
     const base = String(apiBaseURL).replace(/\/$/, "");
     const query = new URLSearchParams({ next, acceptedTerms: String(acceptedTerms) });
     return `${base}/auth/oidc/start?${query}`;
+}
+
+// 多租户（mc）扩展：Google OAuth 与微信服务号扫码登录
+export function googleLoginURL(next: string, acceptedTerms?: boolean) {
+    const base = String(apiBaseURL).replace(/\/$/, "");
+    const termsQuery = acceptedTerms === undefined ? "" : `&acceptedTerms=${acceptedTerms ? "true" : "false"}`;
+    return `${base}/auth/google/start?next=${encodeURIComponent(next)}${termsQuery}`;
+}
+
+export type WeChatQRCode = {
+    loginToken: string;
+    qrCodeUrl: string;
+    expiresIn: number;
+    next: string;
+};
+
+export type WeChatLoginStatus = {
+    status: "pending" | "confirmed" | "expired";
+    user?: LocalUser | null;
+    next?: string;
+};
+
+export function getWeChatQRCode(next: string, acceptedTerms?: boolean) {
+    const termsQuery = acceptedTerms === undefined ? "" : `&acceptedTerms=${acceptedTerms ? "true" : "false"}`;
+    return http.get<WeChatQRCode>(`/auth/wechat/qrcode?next=${encodeURIComponent(next)}${termsQuery}`);
+}
+
+export function pollWeChatLoginStatus(loginToken: string) {
+    return http.post<WeChatLoginStatus>("/auth/wechat/status", { loginToken });
 }
 
 export function getAuthSession() {

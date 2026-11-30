@@ -72,6 +72,14 @@ const CreatePage = workspaceRoutePages.create;
 const EcommercePage = workspaceRoutePages.ecommerce;
 const ImageWorkbenchPage = workspaceRoutePages.imageWorkbench;
 const VideoWorkbenchPage = workspaceRoutePages.videoWorkbench;
+// 多租户（mc）扩展页面
+const AdminMerchantsPage = lazy(() => import("@/pages/admin/admin-merchants-page").then((module) => ({ default: module.AdminMerchantsPage })));
+const AdminMerchantApplicationsPage = lazy(() => import("@/pages/admin/admin-merchant-applications-page").then((module) => ({ default: module.AdminMerchantApplicationsPage })));
+const AdminWorkflowsPage = lazy(() => import("@/pages/admin/workflows/workflows-page"));
+const MerchantDashboardPage = lazy(() => import("@/pages/merchant/merchant-dashboard-page").then((module) => ({ default: module.MerchantDashboardPage })));
+const AgentApplyPage = lazy(() => import("@/pages/agent/agent-apply-page").then((module) => ({ default: module.AgentApplyPage })));
+const CanvasWorkflowsPage = lazy(() => import("@/pages/workflows"));
+const CanvasWorkflowDetailPage = lazy(() => import("@/pages/workflows/detail"));
 const NotFound = preloadableLazy(() => import("@/pages/not-found"));
 const SkillsPage = workspaceRoutePages.skills;
 const SkillWorkbenchPage = workspaceRoutePages.skillWorkbench;
@@ -162,6 +170,12 @@ const routes: RouteObject[] = [
             { path: "/", element: deferred(<CreatePage />) },
             { path: "/create", element: deferred(<CreatePage />) },
             { path: "/ecommerce", element: <RequireAuth>{deferred(<EcommercePage />)}</RequireAuth> },
+            // M5：商户后台（商户身份由域名解析，非商户域名下页面显示提示）
+            { path: "/merchant", element: <RequireAuth>{deferred(<MerchantDashboardPage />)}</RequireAuth> },
+            // 代理商加盟：申请 / 审核中 / 已是代理三态同页
+            { path: "/agent", element: <RequireAuth>{deferred(<AgentApplyPage />)}</RequireAuth> },
+            { path: "/workflows", element: <RequireAuth>{deferred(<CanvasWorkflowsPage />)}</RequireAuth> },
+            { path: "/workflows/:slug", element: <RequireAuth>{deferred(<CanvasWorkflowDetailPage />)}</RequireAuth> },
             {
                 path: "/toolbox/image",
                 element: (
@@ -286,6 +300,9 @@ const routes: RouteObject[] = [
                     { index: true, element: <AnalyticsPage /> },
                     { path: "traffic", element: <TrafficPage /> },
                     { path: "users", element: <UsersPage /> },
+                    { path: "merchants", element: <AdminMerchantsPage /> },
+                    { path: "merchant-applications", element: <AdminMerchantApplicationsPage /> },
+                    { path: "workflows", element: <AdminWorkflowsPage /> },
                     { path: "user-groups", element: <UserGroupsPage /> },
                     { path: "login-logs", element: <LoginLogsPage /> },
                     { path: "email-logs", element: <EmailLogsPage /> },
