@@ -1,3 +1,26 @@
+## v1.8.7.2-mc-r1
+
+多租户系统整体升级到上游 v1.8.7.2 基线，含全新前端与后端能力。
+
+- 基线从 v1.7.2 前进到 v1.8.7.2（`7da66551`），多租户分支
+  （`fa81eeca`）的全部商户、代理商、工作流能力完整并入。
+- **迁移编号顺延**：官方迁移已占 1-110，商户 12 条迁移由 75-86 调整为
+  111-122，`CurrentSchemaVersion` 由 86 变为 122。新增
+  `relocateLegacyMerchantLedger`：启动时把旧多商户账本（75-86）归档到
+  `schema_migrations_legacy_merchant`，再补跑官方 75-110 与商户 111-122。
+  升级路径已在生产库克隆上实测：`current=122 ready=true`，二次执行幂等。
+- **佣金修复**：上游把结算落库改为值传递、不回写 order，导致佣金钩子读到
+  `ActualAmountMicrocredits=0`。三个结算分支在钩子前重新读取订单，按库内
+  实测结算额生成佣金。
+- **镜像名恢复按仓库名推导**：避免主栈与多商户栈在同一个 GHCR owner 下
+  推到同名包互相覆盖（mc 栈为 `duozuhu-backend` / `duozuhu-web`）。
+- 微信登录双实现共存：上游 OAuth 保持 `/admin/settings/wechat`，本仓服务号
+  扫码配置迁到 `/admin/settings/wechat-official`。
+- 画布素材守卫以上游新版为底重新移植「历史失效引用不阻断保存」，整篇覆盖
+  保存走 `ValidateCanvasMediaAssetsWithPrevious`，历史快照核对放行预镜像里
+  已有的失效引用。
+- 渠道代理私网直连仅对公网出口代理生效，本机/内网代理恢复走代理。
+
 ## v1.7.2-mc-r7
 
 修复拉镜像阶段对「精简部署」不成立的问题。
