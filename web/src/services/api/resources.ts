@@ -434,7 +434,8 @@ async function uploadDirectParts(session: DirectUploadSession, file: Blob, onPro
 
 // 预签名直传：init 拿签名 URL → 浏览器 PUT 直传对象存储 → complete 校验落库。
 // 文件字节全程不经过应用服务器，绕开反向代理的体积/超时限制。
-async function uploadResourceFileDirect(file: Blob, name: string, kind: "image" | "video" | "audio" | "file", meta: ResourceUploadMeta | undefined, onProgress?: (uploadedBytes: number, totalBytes: number) => void): Promise<RemoteResource> {
+// 直传（预签名 PUT）当前不参与默认链路，保留导出以便按环境重新启用。
+export async function uploadResourceFileDirect(file: Blob, name: string, kind: "image" | "video" | "audio" | "file", meta: ResourceUploadMeta | undefined, onProgress?: (uploadedBytes: number, totalBytes: number) => void): Promise<RemoteResource> {
     const mimeType = file.type || "application/octet-stream";
     const init = await http.post<{ session: DirectUploadSession }>(
         "/resources/direct-upload/init",
@@ -491,53 +492,22 @@ export async function uploadResourceFile(file: Blob, kind: "image" | "video" | "
         file = await compressImageIfLarge(file);
     }
     const name = meta?.fileName || (file instanceof File ? file.name : `${kind}.${extensionFromMime(file.type, kind)}`);
-    // 直传优先：文件字节不经过应用服务器，绕开反向代理的体积/超时限制。
-    // 任何一步失败都自动回退经典链路（分片/multipart），行为向后兼容。
-    // ⚠️ 2026-10-24：MinIO 对 query 预签名 PUT（大 body）挂死/403，直传仅保留给
-    // 极小文件（≤5MB，实测可用）；其余走 chunk 代理链路（backend 头签名转发，内网 47MB/s）。
-    //
-    // 调用方自带幂等键时一律走经典链路：直传失败回退必须换掉幂等键（直传已用该键
-    // 落过 pending 资源），而调用方（如电商长图裁切）依赖「同一键重试」保证不重复，
-    // 换键就破坏了它自己的去重语义。
-    if (!meta?.idempotencyKey && file.size <= 5 << 20) {
-        try {
-            const resource = await uploadResourceFileDirect(file, name, kind, meta, onProgress);
-            resourceCache.set(resourceCacheKey(resource.id), resource);
-            return resource;
-        } catch (error) {
-            console.warn("[resources] direct upload failed, falling back", error);
-            // 不回退同一个幂等键：直传已用该键落过一条 pending 资源，
-            // 复用会让回退路径命中同一条 pending 而恒定 409（曾经的上传死锁）。
-            meta = { ...meta, idempotencyKey: undefined };
-        }
-    }
+    // 上传链路（与上游 1.8.7.2 对齐，按体积二选一）：
+    //  ≤ CHUNK_UPLOAD_THRESHOLD（50MB，与后端单请求 multipart 上限一致）走一次性
+    //    multipart POST /resources，服务端按幂等键去重，调用方「同一键重试」语义成立；
+    //  > 50MB 走 chunk 代理链路（backend 头签名转发对象存储，内网 47MB/s），
+    //    不受单请求体积与反向代理超时限制。
+    // 直传（预签名 PUT）已下线：2026-10-24 实测 MinIO 对 query 预签名的大 body PUT
+    // 挂死/403，只对 ≤5MB 可用；但它会为每个小文件多打一次 init 请求，并使失败回退
+    // 必须换掉幂等键，与幂等重试语义冲突。uploadResourceFileDirect 保留备用，不再默认调用。
     // 分片与 multipart 两条路径的失败都要归一成 ResourceUploadError，
     // 否则调用方只能靠文案猜测该重试还是该报错。
     try {
-        // 带幂等键且不超过 multipart 上限：走单请求 multipart，服务端按幂等键去重。
-        // 这是调用方明确要求「同一键重试」时唯一正确的路径：直传回退会换键，
-        // 分片会话则以 uploadId 为粒度，都不满足按键去重。
-        if (meta?.idempotencyKey && file.size <= CHUNK_UPLOAD_THRESHOLD) {
-            const formData = new FormData();
-            formData.append("kind", kind);
-            formData.append("file", file, name);
-            if (meta.width) formData.append("width", String(Math.round(meta.width)));
-            if (meta.height) formData.append("height", String(Math.round(meta.height)));
-            if (meta.durationMs) formData.append("durationMs", String(Math.round(meta.durationMs)));
-            const data = await http.post<{ resource: RemoteResource }>("/resources", formData, {
-                ...scopedUploadConfig(meta, uploadRequestConfig(meta.idempotencyKey, file.size)),
-                onUploadProgress: onProgress
-                    ? ({ loaded, total }) => {
-                          if (total && total > 0) onProgress(Math.min(file.size, (file.size * loaded) / total), file.size);
-                      }
-                    : undefined,
-            });
-            resourceCache.set(resourceCacheKey(data.resource.id), data.resource);
-            return data.resource;
-        }
-        // chunk 代理链路对任意大小都可用（backend 头签名转发 MinIO，内网 47MB/s），
-        // 直传被禁用后这里不再限制 50MB 阈值。
-        if (file.size > 0) {
+        // 超过单请求上限才分片；50MB 及以下（含 0 字节）走一次性 multipart。
+        // 这条阈值与后端 directUploadMaxFileSize / multipart 上限同源，也是上游 1.8.7.2
+        // 的既有行为：调用方按「一次 POST /resources」重试与去重，分片会话以 uploadId
+        // 为粒度，两者语义不同，不能混用。
+        if (file.size > CHUNK_UPLOAD_THRESHOLD) {
             const resource = await uploadFileInChunks(file, name, kind, meta, onProgress);
             resourceCache.set(resourceCacheKey(resource.id), resource);
             return resource;
