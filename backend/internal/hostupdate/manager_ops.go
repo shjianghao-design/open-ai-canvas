@@ -572,6 +572,36 @@ func ensureAgentToken(path string) error {
 	return setEnvValue(path, "YINGCE_AGENT_TOKEN", hex.EncodeToString(token))
 }
 
+// dumpDatabase 把 PostgreSQL 备份写入 out。
+//
+// 两种定位方式：
+//   - 留空：走 compose 内的 postgres 服务（主栈形态）
+//   - "container:<name>"：直接 docker exec 到栈外已运行的容器
+//
+// 多商户栈的 PostgreSQL 与主栈共用同一个实例，compose 里没有 postgres
+// 服务，用 compose exec 会报 service "postgres" is not running。
+func (m *Manager) dumpDatabase(version string, out io.Writer, user, database string) error {
+	service := strings.TrimSpace(m.config.DatabaseService)
+	if strings.HasPrefix(service, "container:") {
+		container := strings.TrimPrefix(service, "container:")
+		if container == "" {
+			return errors.New("数据库容器名称为空")
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), m.config.StepTimeout)
+		defer cancel()
+		var stderr bytes.Buffer
+		err := m.runner.Run(ctx, "docker",
+			[]string{"exec", "-i", container, "pg_dump", "-U", user, "-d", database, "-Fc"},
+			nil, out, &stderr)
+		if err != nil {
+			return fmt.Errorf("docker exec %s pg_dump：%s", container, strings.TrimSpace(stderr.String()))
+		}
+		return nil
+	}
+	service = firstNonEmpty(service, "postgres")
+	return m.compose(m.composePath(), version, m.config.StepTimeout, out, "exec", "-T", service, "pg_dump", "-U", user, "-d", database, "-Fc")
+}
+
 func (m *Manager) createBackup(version string) (Backup, error) {
 	now := time.Now().UTC()
 	id := "backup-" + now.Format("20060102-150405")
@@ -604,7 +634,7 @@ func (m *Manager) createBackup(version string) (Backup, error) {
 	}
 	postgresUser := firstNonEmpty(values["POSTGRES_USER"], "open_ai_canvas")
 	postgresDB := firstNonEmpty(values["POSTGRES_DB"], "open_ai_canvas")
-	if err := m.compose(m.composePath(), version, m.config.StepTimeout, databaseEntry, "exec", "-T", "postgres", "pg_dump", "-U", postgresUser, "-d", postgresDB, "-Fc"); err != nil {
+	if err := m.dumpDatabase(version, databaseEntry, postgresUser, postgresDB); err != nil {
 		return Backup{}, fmt.Errorf("备份 PostgreSQL：%w", err)
 	}
 	dataEntry, err := archive.CreateHeader(&zip.FileHeader{Name: "backend-data.tar", Method: zip.Store})

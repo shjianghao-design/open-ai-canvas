@@ -43,6 +43,7 @@ func run(ctx context.Context) error {
 		ServiceName:     env("CANVAS_UPDATER_SERVICE_NAME", "open-ai-canvas-updater.service"),
 		SelfUpdate:      envBool("CANVAS_UPDATER_SELF_UPDATE", true),
 		ComposeServices: envList("CANVAS_UPDATER_COMPOSE_SERVICES"),
+		DatabaseService: env("CANVAS_UPDATER_DATABASE_SERVICE", ""),
 	})
 	if err != nil {
 		return err

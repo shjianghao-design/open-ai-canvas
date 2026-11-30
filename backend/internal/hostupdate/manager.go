@@ -42,6 +42,13 @@ type Config struct {
 	// "no such service: yingce-agent" 让升级在拉镜像阶段中止。留空时回落到
 	// 默认三服务，保持主栈行为不变。
 	ComposeServices []string
+	// DatabaseService 指定备份时执行 pg_dump 的数据库位置。
+	//
+	// 留空表示 compose 内的 postgres 服务（主栈默认）。以 "container:" 开头
+	// 表示复用栈外已运行的容器（多商户栈的 PostgreSQL 与主栈共用一个实例，
+	// compose 里没有 postgres 服务，`compose exec postgres` 会报
+	// service "postgres" is not running）。
+	DatabaseService string
 }
 
 type commandRunner interface {
