@@ -36,9 +36,9 @@ type Config struct {
 	// 每次升级都会产出一个完整的数据库 + 数据目录 ZIP，多商户栈单份约 6GB；
 	// 没有上限时备份目录会无限增长，最终把磁盘吃满，反而让下次备份直接失败。
 	KeepBackups int
-	BinaryPath   string
-	ServiceName  string
-	SelfUpdate   bool
+	BinaryPath  string
+	ServiceName string
+	SelfUpdate  bool
 	// ComposeServices 限定 updater 管理的 Compose 服务名。
 	//
 	// 历史背景：pull/stop/start 三处曾硬编码 backend、web、yingce-agent。
