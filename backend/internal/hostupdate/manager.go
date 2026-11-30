@@ -35,6 +35,13 @@ type Config struct {
 	BinaryPath   string
 	ServiceName  string
 	SelfUpdate   bool
+	// ComposeServices 限定 updater 管理的 Compose 服务名。
+	//
+	// 历史背景：pull/stop/start 三处曾硬编码 backend、web、yingce-agent。
+	// 多商户栈的 compose 里没有 yingce-agent 服务，docker compose pull 会直接报
+	// "no such service: yingce-agent" 让升级在拉镜像阶段中止。留空时回落到
+	// 默认三服务，保持主栈行为不变。
+	ComposeServices []string
 }
 
 type commandRunner interface {
@@ -69,6 +76,62 @@ type Manager struct {
 	state      persistedState
 }
 
+// defaultComposeServices 是主栈的默认服务清单。
+var defaultComposeServices = []string{"backend", "web", "yingce-agent"}
+
+// normalizeComposeServices 解析服务清单：去空白、去重、稳定排序；留空回落到默认三服务。
+func normalizeComposeServices(services []string) []string {
+	seen := make(map[string]bool, len(services))
+	cleaned := make([]string, 0, len(services))
+	for _, service := range services {
+		name := strings.TrimSpace(service)
+		if name == "" || seen[name] {
+			continue
+		}
+		seen[name] = true
+		cleaned = append(cleaned, name)
+	}
+	if len(cleaned) == 0 {
+		return append([]string(nil), defaultComposeServices...)
+	}
+	return cleaned
+}
+
+// composeServices 返回 updater 管理的服务名清单。
+func (m *Manager) composeServices() []string {
+	return normalizeComposeServices(m.config.ComposeServices)
+}
+
+// composeServiceArgs 把服务清单展开为 docker compose 的位置参数。
+func (m *Manager) composeServiceArgs(order ...string) []string {
+	services := m.composeServices()
+	if len(order) == 0 {
+		return services
+	}
+	preferred := make([]string, 0, len(order))
+	for _, name := range order {
+		for _, service := range services {
+			if service == name {
+				preferred = append(preferred, service)
+				break
+			}
+		}
+	}
+	for _, service := range services {
+		found := false
+		for _, existing := range preferred {
+			if existing == service {
+				found = true
+				break
+			}
+		}
+		if !found {
+			preferred = append(preferred, service)
+		}
+	}
+	return preferred
+}
+
 func NewManager(config Config) (*Manager, error) {
 	config.Repository = strings.TrimSpace(config.Repository)
 	if config.Repository == "" {
@@ -95,6 +158,7 @@ func NewManager(config Config) (*Manager, error) {
 	if config.StepTimeout <= 0 {
 		config.StepTimeout = 20 * time.Minute
 	}
+	config.ComposeServices = normalizeComposeServices(config.ComposeServices)
 	if err := os.MkdirAll(config.StateDir, 0o700); err != nil {
 		return nil, fmt.Errorf("创建更新器状态目录：%w", err)
 	}
@@ -290,7 +354,8 @@ func (m *Manager) runUpdate(fromVersion, targetVersion string, sources Sources) 
 
 	m.setPhase(PhasePulling, "拉取目标版本镜像："+sources.description())
 	targetImages := sources.images(m.config.Repository, targetVersion)
-	if err := m.composeWithImages(nextCompose, targetVersion, targetImages, m.config.StepTimeout, nil, "pull", "backend", "web", "yingce-agent"); err != nil {
+	pullArgs := append([]string{"pull"}, m.composeServiceArgs()...)
+	if err := m.composeWithImages(nextCompose, targetVersion, targetImages, m.config.StepTimeout, nil, pullArgs...); err != nil {
 		m.failWithoutRollback(PhaseFailed, err)
 		return
 	}
@@ -301,7 +366,8 @@ func (m *Manager) runUpdate(fromVersion, targetVersion string, sources Sources) 
 	}
 
 	m.setPhase(PhaseDraining, "停止 Web、Backend 与 Agent，等待后台任务优雅退出")
-	if err := m.compose(m.composePath(), fromVersion, m.config.StepTimeout, nil, "stop", "web", "backend", "yingce-agent"); err != nil {
+	stopArgs := append([]string{"stop"}, m.composeServiceArgs("web", "backend", "yingce-agent")...)
+	if err := m.compose(m.composePath(), fromVersion, m.config.StepTimeout, nil, stopArgs...); err != nil {
 		m.failBeforeMigration(err, fromVersion)
 		return
 	}
@@ -395,7 +461,8 @@ func (m *Manager) failWithoutRollback(phase Phase, err error) {
 
 // 迁移前只有容器被停止，恢复旧容器即可，不能恢复更早的数据库快照。
 func (m *Manager) failBeforeMigration(cause error, version string) {
-	err := m.compose(m.composePath(), version, m.config.StepTimeout, nil, "start", "backend", "yingce-agent", "web")
+	startArgs := append([]string{"start"}, m.composeServiceArgs("backend", "yingce-agent", "web")...)
+	err := m.compose(m.composePath(), version, m.config.StepTimeout, nil, startArgs...)
 	if err == nil {
 		err = m.verifyHealthy(version)
 	}

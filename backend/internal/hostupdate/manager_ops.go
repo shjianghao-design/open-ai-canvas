@@ -343,17 +343,32 @@ func (m *Manager) writeComposeEnvOverride(images deploymentImages) (string, erro
 		cleanup()
 		return "", err
 	}
-	if err := setEnvValue(path, "CANVAS_YINGCE_AGENT_IMAGE", images.agent); err != nil {
-		cleanup()
-		return "", err
+	if strings.TrimSpace(images.agent) != "" {
+		if err := setEnvValue(path, "CANVAS_YINGCE_AGENT_IMAGE", images.agent); err != nil {
+			cleanup()
+			return "", err
+		}
 	}
 	return path, nil
 }
 
 func (m *Manager) verifyImages(images deploymentImages) (deploymentImages, error) {
-	refs := []string{images.backend, images.web, images.agent}
-	digests := make([]string, 0, len(refs))
-	for _, image := range refs {
+	verified := deploymentImages{}
+	for _, service := range m.composeServices() {
+		var image string
+		switch service {
+		case "backend":
+			image = images.backend
+		case "web":
+			image = images.web
+		case "yingce-agent":
+			image = images.agent
+		default:
+			continue
+		}
+		if strings.TrimSpace(image) == "" {
+			continue
+		}
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		var output bytes.Buffer
 		var stderr bytes.Buffer
@@ -381,9 +396,16 @@ func (m *Manager) verifyImages(images deploymentImages) (deploymentImages, error
 		if digest == "" {
 			return deploymentImages{}, fmt.Errorf("目标镜像 %s 未包含仓库摘要", image)
 		}
-		digests = append(digests, digest)
+		switch service {
+		case "backend":
+			verified.backend = digest
+		case "web":
+			verified.web = digest
+		case "yingce-agent":
+			verified.agent = digest
+		}
 	}
-	return deploymentImages{backend: digests[0], web: digests[1], agent: digests[2]}, nil
+	return verified, nil
 }
 
 func setDeploymentImages(path, version string, images deploymentImages) error {
@@ -396,8 +418,10 @@ func setDeploymentImages(path, version string, images deploymentImages) error {
 	if err := setEnvValue(path, "CANVAS_WEB_IMAGE", images.web); err != nil {
 		return err
 	}
-	if err := setEnvValue(path, "CANVAS_YINGCE_AGENT_IMAGE", images.agent); err != nil {
-		return err
+	if strings.TrimSpace(images.agent) != "" {
+		if err := setEnvValue(path, "CANVAS_YINGCE_AGENT_IMAGE", images.agent); err != nil {
+			return err
+		}
 	}
 	return ensureAgentToken(path)
 }
