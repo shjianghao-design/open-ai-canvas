@@ -103,8 +103,15 @@ func (m *Manager) githubGet(ctx context.Context, original string, sources Source
 			request.Header.Set("Authorization", "Bearer "+m.config.GitHubToken)
 		}
 	}
-	client := *m.httpClient
-	client.CheckRedirect = func(next *http.Request, via []*http.Request) error {
+	if parsed.Hostname() == "github.com" && !proxy && m.config.GitHubToken != "" {
+		// 私有仓的 Release 资产走 github.com/{repo}/releases/download/{tag}/{asset}
+		// 即使带令牌也会 404（细粒度 PAT 只对 api.github.com 生效）。
+		// 这里仍然附加令牌，覆盖 classic PAT 与公开仓场景；
+		// 私有仓请走 downloadReleaseAssetByAPI 的 api.github.com 资产端点。
+		request.Header.Set("Authorization", "Bearer "+m.config.GitHubToken)
+	}
+	clientCopy := *m.httpClient
+	clientCopy.CheckRedirect = func(next *http.Request, via []*http.Request) error {
 		if len(via) >= 5 {
 			return errors.New("更新资源重定向次数过多")
 		}
@@ -127,7 +134,7 @@ func (m *Manager) githubGet(ctx context.Context, original string, sources Source
 		}
 		return nil
 	}
-	response, err := client.Do(request)
+	response, err := clientCopy.Do(request)
 	if err != nil {
 		return nil, err
 	}

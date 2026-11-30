@@ -165,11 +165,23 @@ func NewManager(config Config) (*Manager, error) {
 	if err := os.MkdirAll(config.BackupDir, 0o700); err != nil {
 		return nil, fmt.Errorf("创建备份目录：%w", err)
 	}
+	// 不设置 http.Client.Timeout：它覆盖「建连 + 读完整个 body」的总时长，
+	// 拉取数十 MB 的 Host Updater 二进制时会在慢链路上必然失败。
+	// 单次请求的时限统一由各调用点的 context deadline 控制，
+	// ResponseHeaderTimeout 只约束等到响应头的时间，body 传输不限速。
 	manager := &Manager{
-		config:     config,
-		runner:     execRunner{dir: config.InstallDir},
-		httpClient: &http.Client{Timeout: 30 * time.Second},
-		state:      persistedState{Operation: Operation{Phase: PhaseIdle, Logs: []LogEntry{}}},
+		config: config,
+		runner: execRunner{dir: config.InstallDir},
+		httpClient: &http.Client{
+			Transport: &http.Transport{
+				Proxy:                 http.ProxyFromEnvironment,
+				ResponseHeaderTimeout: 45 * time.Second,
+				TLSHandshakeTimeout:   20 * time.Second,
+				IdleConnTimeout:       90 * time.Second,
+				ForceAttemptHTTP2:     true,
+			},
+		},
+		state: persistedState{Operation: Operation{Phase: PhaseIdle, Logs: []LogEntry{}}},
 	}
 	if err := manager.loadState(); err != nil {
 		return nil, err

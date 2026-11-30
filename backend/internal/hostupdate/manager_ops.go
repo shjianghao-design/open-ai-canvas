@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -29,6 +30,11 @@ type githubRelease struct {
 	PublishedAt time.Time `json:"published_at"`
 	Draft       bool      `json:"draft"`
 	Prerelease  bool      `json:"prerelease"`
+	Assets      []struct {
+		ID                 int64  `json:"id"`
+		Name               string `json:"name"`
+		BrowserDownloadURL string `json:"browser_download_url"`
+	} `json:"assets"`
 }
 
 func (m *Manager) latestRelease(ctx context.Context, sources Sources) (*Release, error) {
@@ -72,30 +78,92 @@ func (m *Manager) currentVersion() (string, error) {
 	return version, nil
 }
 
+// composeSourceURLs 返回目标 Compose 的候选下载地址，按优先级排列。
+//
+// 首选 Contents API 而不是 raw.githubusercontent.com：raw 端点不认细粒度
+// PAT（github_pat_*），私有仓上无论带不带 token 都返回 404。GitHub 的
+// fine-grained token 目前只对 api.github.com 生效，所以只有 Contents API
+// 这条路对私有仓可靠。raw 作为回退，兼容公开仓与旧 token。
+func (m *Manager) composeSourceURLs(targetVersion string) []string {
+	return []string{
+		fmt.Sprintf("https://api.github.com/repos/%s/contents/%s?ref=%s",
+			m.config.Repository, m.config.ComposeFile, targetVersion),
+		fmt.Sprintf("https://raw.githubusercontent.com/%s/%s/%s",
+			m.config.Repository, targetVersion, m.config.ComposeFile),
+	}
+}
+
 func (m *Manager) prepareTargetCompose(targetVersion string, sources Sources) (string, error) {
-	url := fmt.Sprintf("https://raw.githubusercontent.com/%s/%s/%s", m.config.Repository, targetVersion, m.config.ComposeFile)
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	defer cancel()
-	response, err := m.githubGet(ctx, url, sources, "")
-	if err != nil {
-		return "", fmt.Errorf("下载目标 Compose：%w", err)
+	var (
+		data    []byte
+		reasons []string
+	)
+	for _, url := range m.composeSourceURLs(targetVersion) {
+		payload, err := m.fetchCompose(ctx, url, sources)
+		if err != nil {
+			reasons = append(reasons, err.Error())
+			continue
+		}
+		data = payload
+		break
 	}
-	defer response.Body.Close()
-	data, err := io.ReadAll(io.LimitReader(response.Body, (2<<20)+1))
-	if err != nil {
-		return "", err
-	}
-	if len(data) == 0 {
-		return "", errors.New("目标 Compose 文件为空")
-	}
-	if len(data) > 2<<20 {
-		return "", errors.New("目标 Compose 文件超过允许大小")
+	if data == nil {
+		return "", fmt.Errorf("下载目标 Compose：%s", strings.Join(reasons, "；"))
 	}
 	path := filepath.Join(m.config.StateDir, "compose-"+strings.TrimPrefix(targetVersion, "v")+".next.yml")
 	if err := os.WriteFile(path, data, 0o600); err != nil {
 		return "", fmt.Errorf("保存目标 Compose：%w", err)
 	}
 	return path, nil
+}
+
+// fetchCompose 下载并校验目标 Compose 内容。
+//
+// Contents API 返回 JSON（content 为 base64），raw 端点直接返回文件正文，
+// 两种形态都要能解析，所以先按 JSON 试，失败再当纯文本。
+func (m *Manager) fetchCompose(ctx context.Context, url string, sources Sources) ([]byte, error) {
+	accept := ""
+	if strings.HasPrefix(url, "https://api.github.com/") {
+		accept = "application/vnd.github+json"
+	}
+	response, err := m.githubGet(ctx, url, sources, accept)
+	if err != nil {
+		return nil, err
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("来源返回 HTTP %d：目标版本或资源不存在", response.StatusCode)
+	}
+	raw, err := io.ReadAll(io.LimitReader(response.Body, (2<<20)+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(raw) > 2<<20 {
+		return nil, errors.New("目标 Compose 文件超过允许大小")
+	}
+	data := raw
+	if json.Valid(raw) {
+		var payload struct {
+			Content  string `json:"content"`
+			Encoding string `json:"encoding"`
+		}
+		if err := json.Unmarshal(raw, &payload); err == nil && payload.Content != "" {
+			if payload.Encoding != "" && payload.Encoding != "base64" {
+				return nil, fmt.Errorf("目标 Compose 使用了不支持的编码：%s", payload.Encoding)
+			}
+			decoded, err := base64.StdEncoding.DecodeString(strings.ReplaceAll(payload.Content, "\n", ""))
+			if err != nil {
+				return nil, fmt.Errorf("解码目标 Compose：%w", err)
+			}
+			data = decoded
+		}
+	}
+	if len(data) == 0 {
+		return nil, errors.New("目标 Compose 文件为空")
+	}
+	return data, nil
 }
 
 func (m *Manager) preflight(composePath, targetVersion string, sources Sources) error {
@@ -159,9 +227,8 @@ func (m *Manager) prepareUpdaterBinary(targetVersion string, sources Sources) (s
 	if strings.TrimSpace(m.config.BinaryPath) == "" {
 		return "", errors.New("未配置 Host Updater 二进制路径")
 	}
-	baseURL := fmt.Sprintf("https://github.com/%s/releases/download/%s/", m.config.Repository, targetVersion)
 	asset := "open-ai-canvas-host-updater-linux-" + runtime.GOARCH
-	checksums, err := m.downloadReleaseAsset(baseURL+"SHA256SUMS", 1<<20, sources)
+	checksums, err := m.downloadReleaseAssetAny(targetVersion, "SHA256SUMS", 1<<20, sources)
 	if err != nil {
 		return "", fmt.Errorf("下载 Host Updater 校验清单：%w", err)
 	}
@@ -169,7 +236,7 @@ func (m *Manager) prepareUpdaterBinary(targetVersion string, sources Sources) (s
 	if err != nil {
 		return "", err
 	}
-	binary, err := m.downloadReleaseAsset(baseURL+asset, 128<<20, sources)
+	binary, err := m.downloadReleaseAssetAny(targetVersion, asset, 128<<20, sources)
 	if err != nil {
 		return "", fmt.Errorf("下载目标 Host Updater：%w", err)
 	}
@@ -186,7 +253,7 @@ func (m *Manager) prepareUpdaterBinary(targetVersion string, sources Sources) (s
 }
 
 func (m *Manager) downloadReleaseAsset(url string, limit int64, sources Sources) ([]byte, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
 	response, err := m.githubGet(ctx, url, sources, "")
 	if err != nil {
@@ -202,6 +269,70 @@ func (m *Manager) downloadReleaseAsset(url string, limit int64, sources Sources)
 		return nil, errors.New("Release 资产超过允许大小")
 	}
 	return data, nil
+}
+
+// downloadReleaseAssetByAPI 通过 api.github.com 下载指定 Release 的资产。
+//
+// 私有仓的 github.com/{repo}/releases/download/{tag}/{asset} 端点即便带上
+// Bearer 令牌也会返回 404（细粒度 PAT 只对 api.github.com 生效），而
+// api.github.com/repos/{repo}/releases/assets/{id} 配合
+// Accept: application/octet-stream 可以稳定取到二进制内容。
+func (m *Manager) downloadReleaseAssetByAPI(targetVersion, assetName string, limit int64, sources Sources) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	defer cancel()
+	tagURL := fmt.Sprintf("https://api.github.com/repos/%s/releases/tags/%s", m.config.Repository, targetVersion)
+	response, err := m.githubGet(ctx, tagURL, sources, "application/vnd.github+json")
+	if err != nil {
+		return nil, fmt.Errorf("查询 Release 资产列表：%w", err)
+	}
+	var release githubRelease
+	decodeErr := json.NewDecoder(io.LimitReader(response.Body, maxReleaseResponseBytes)).Decode(&release)
+	response.Body.Close()
+	if decodeErr != nil {
+		return nil, fmt.Errorf("解析 Release 资产列表：%w", decodeErr)
+	}
+	var assetID int64
+	for _, asset := range release.Assets {
+		if asset.Name == assetName {
+			assetID = asset.ID
+			break
+		}
+	}
+	if assetID == 0 {
+		return nil, fmt.Errorf("目标 Release 未包含资产 %s", assetName)
+	}
+	assetURL := fmt.Sprintf("https://api.github.com/repos/%s/releases/assets/%d", m.config.Repository, assetID)
+	assetResponse, err := m.githubGet(ctx, assetURL, sources, "application/octet-stream")
+	if err != nil {
+		return nil, fmt.Errorf("下载 Release 资产 %s：%w", assetName, err)
+	}
+	defer assetResponse.Body.Close()
+	data, err := io.ReadAll(io.LimitReader(assetResponse.Body, limit+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > limit {
+		return nil, errors.New("Release 资产超过允许大小")
+	}
+	if len(data) == 0 {
+		return nil, fmt.Errorf("Release 资产 %s 内容为空", assetName)
+	}
+	return data, nil
+}
+
+// downloadReleaseAssetAny 先走 API 资产端点，失败再回退到公开下载地址。
+// 公开仓两条路都可用；私有仓只有 API 端点能穿透。
+func (m *Manager) downloadReleaseAssetAny(targetVersion, assetName string, limit int64, sources Sources) ([]byte, error) {
+	data, apiErr := m.downloadReleaseAssetByAPI(targetVersion, assetName, limit, sources)
+	if apiErr == nil {
+		return data, nil
+	}
+	publicURL := fmt.Sprintf("https://github.com/%s/releases/download/%s/%s", m.config.Repository, targetVersion, assetName)
+	data, fallbackErr := m.downloadReleaseAsset(publicURL, limit, sources)
+	if fallbackErr == nil {
+		return data, nil
+	}
+	return nil, fmt.Errorf("%w；公开下载地址同样失败：%v", apiErr, fallbackErr)
 }
 
 func releaseChecksum(data []byte, asset string) (string, error) {

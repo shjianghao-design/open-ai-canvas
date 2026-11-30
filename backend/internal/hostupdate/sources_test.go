@@ -146,7 +146,7 @@ func TestSourcesGitHubRoutingAndCredentialIsolation(t *testing.T) {
 						t.Errorf("URL=%s, want %s", r.URL, wantURL)
 					}
 					wantAuth := ""
-					if sources.GitHubSource == "direct" && strings.HasPrefix(original, "https://api.github.com/") {
+					if sources.GitHubSource == "direct" && (strings.HasPrefix(original, "https://api.github.com/") || strings.HasPrefix(original, "https://github.com/")) {
 						wantAuth = "Bearer private-test-token"
 					}
 					if got := r.Header.Get("Authorization"); got != wantAuth {
@@ -303,15 +303,24 @@ func TestSourcesProbeIsAsyncAndChecksSelectedResources(t *testing.T) {
 		t.Fatal(err)
 	}
 	entered, release := make(chan struct{}), make(chan struct{})
+	var enteredOnce atomic.Bool
 	m.httpClient.Transport = sourceTransport(func(r *http.Request) (*http.Response, error) {
 		if r.URL.Host != "gh-proxy.com" {
 			t.Errorf("unexpected host %s", r.URL.Host)
 		}
 		switch {
+		case strings.Contains(r.URL.Path, "/releases/tags/"):
+			return sourceResponse(200, `{"tag_name":"v2.0.0","assets":[{"id":11,"name":"SHA256SUMS"}]}`), nil
+		case strings.Contains(r.URL.Path, "/releases/assets/"):
+			return sourceResponse(200, strings.Repeat("a", 64)+"  open-ai-canvas-host-updater-linux-"+runtime.GOARCH), nil
 		case strings.Contains(r.URL.Path, "api.github.com"):
-			close(entered)
-			<-release
+			if enteredOnce.CompareAndSwap(false, true) {
+				close(entered)
+				<-release
+			}
 			return sourceResponse(200, `[{"tag_name":"v2.0.0"}]`), nil
+		case strings.Contains(r.URL.Path, "/contents/"):
+			return sourceResponse(200, `{"content":"c2VydmljZXM6IHt9Cg==","encoding":"base64"}`), nil
 		case strings.HasSuffix(r.URL.Path, "SHA256SUMS"):
 			return sourceResponse(200, strings.Repeat("a", 64)+"  open-ai-canvas-host-updater-linux-"+runtime.GOARCH), nil
 		default:
