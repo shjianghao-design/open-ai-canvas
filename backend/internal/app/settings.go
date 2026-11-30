@@ -636,9 +636,17 @@ func ossSettingFromRequest(req OSSSettingRequest, current ossSettingValue) (ossS
 	// 请求未显式给出 CDN 鉴权方式时保留现库值，避免测试落库把已保存的 public 覆盖为空。
 	// 显式传空串表示用户主动清除鉴权方式，此时不回填；布尔字段无法区分"未传"与"传 false"，
 	// 由调用方通过 DeliveryProvided 标记声明。
-	if req.DeliveryProvided {
+	//
+	// 三路判断：DeliveryProvided（调用方声明带 delivery）优先；否则只要请求里出现任何一个
+	// 投递字段（鉴权方式非空、要求 CDN、允许私有代理）就按请求值整体覆盖——这是后台保存
+	// 存储设置的常规路径，若这里退回 current 会把用户刚填的 cdnAuthMode 丢掉，资源访问
+	// 随后回落 origin 直链；三者都没有才是真正的"轻量请求"，保留现库值。
+	switch {
+	case req.DeliveryProvided:
 		next.Delivery = storage.DeliverySettings{CDNAuthMode: strings.ToLower(strings.TrimSpace(req.CDNAuthMode)), RequireCDN: req.RequireCDN, AllowPrivateProxy: req.AllowPrivateProxy}
-	} else {
+	case strings.TrimSpace(req.CDNAuthMode) != "" || req.RequireCDN || req.AllowPrivateProxy:
+		next.Delivery = storage.DeliverySettings{CDNAuthMode: strings.ToLower(strings.TrimSpace(req.CDNAuthMode)), RequireCDN: req.RequireCDN, AllowPrivateProxy: req.AllowPrivateProxy}
+	default:
 		next.Delivery = current.Delivery
 	}
 	if next.Enabled {
