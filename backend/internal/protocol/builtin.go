@@ -480,6 +480,11 @@ func parseResponsesResponse(payload map[string]any) (CreateResult, error) {
 			}
 		}
 	}
+	// 标准 Responses 响应的正文在 output[].content[].text 嵌套数组里，
+	// 上面的扁平路径取不到；按宿主已知线格式兜底，避免已完成但正文为空。
+	if text == "" {
+		text = fallbackKnownWireText(payload)
+	}
 	return CreateResult{Status: StatusSucceeded, Result: &Result{Text: text, Usage: object(payload["usage"])}}, nil
 }
 

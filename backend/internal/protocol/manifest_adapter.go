@@ -411,6 +411,12 @@ func (a manifestAdapter) parse(payload map[string]any, c PollContext) CreateResu
 	if result.Text == "" {
 		result.Text = firstPathValue(payload, response.TextPaths...)
 	}
+	if result.Text == "" {
+		// 清单的固定路径提不到正文时，按宿主已知线格式兜底。OpenAI Responses 的
+		// 正文在 output[].content[].text 嵌套数组里，顶层没有 output_text 字段，
+		// 固定路径（含数字索引）无法覆盖 reasoning 在前、message 在后的可变顺序。
+		result.Text = fallbackKnownWireText(payload)
+	}
 	if result.Reasoning == "" {
 		result.Reasoning = firstPathValue(payload, response.ReasoningPaths...)
 	}
