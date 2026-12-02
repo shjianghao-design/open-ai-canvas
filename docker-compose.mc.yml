@@ -22,10 +22,23 @@ services:
       CANVAS_REGISTRATION_ENABLED: "true"
       CANVAS_ALLOW_PRIVATE_UPSTREAMS: "true"
       CANVAS_ALLOWED_PRIVATE_UPSTREAM_HOSTS: "10.10.10.10,10.10.10.11,172.17.0.1"
-      CANVAS_CORS_ORIGINS: https://creart.vip,https://www.creart.vip
-      CANVAS_PUBLIC_BASE_URL: https://creart.vip
+      # 三处入口都必须放行：creart.vip 走 Cloudflare 主域，
+      # app.topapis.cn 走国内直连（备案子域），studio.topapis.cn 是内部预览。
+      CANVAS_CORS_ORIGINS: https://creart.vip,https://www.creart.vip,https://app.topapis.cn,https://studio.topapis.cn
+      CANVAS_PUBLIC_BASE_URL: https://www.creart.vip
       CANVAS_LOG_LEVEL: info
       CANVAS_LOG_FORMAT: text
+      # GitHub 出站（可选，默认关闭）：生产网络把 raw.githubusercontent.com 解析成
+      # 0.0.0.0（DNS 污染），灵感上新/技能包发现/在线更新检查需要境外出口。
+      #
+      # 切勿在此处硬编码 HTTPS_PROXY 默认值。2026-12-01 曾因注入全局 SOCKS5 代理，
+      # 把启用渠道里的 https 上游（https://api.topapis.cn、https://g.topapis.cn）
+      # 一并绕到境外节点，全部超时，电商「商品分析」直接报 502。
+      # 需要翻墙时用 `CANVAS_OUTBOUND_PROXY=socks5://... docker compose up -d backend`
+      # 临时注入，且下方 NO_PROXY 必须覆盖国内业务域名后缀。
+      # NO_PROXY 保留 .cn/.topapis.in/.cc.cd 等国内后缀，是多一层保险：
+      # 即使有人加了全局代理，国内 https 域名也仍然直连。
+      NO_PROXY: localhost,127.0.0.1,::1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16,.local,.internal,.cn,.topapis.in,.cc.cd,.win,.xyz,open-ai-canvas-postgres-1,mc-redis,backend,web
       GIN_MODE: release
       # 后台在线更新：指向宿主机上 mc 栈专属的 updater 实例。
       # 不设这两个变量时后端回落到 /run/open-ai-canvas-updater/updater.sock

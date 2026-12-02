@@ -776,19 +776,56 @@ func readPayloadModel(body []byte) string {
 }
 
 func currentUser(c *gin.Context, svc *service.Service) (*model.User, error) {
-	user, err := svc.CurrentUser(sessionCookie(c))
-	if err != nil {
-		return nil, err
+	candidates := sessionCookieCandidates(c)
+	if len(candidates) == 0 {
+		// 保持「没有 Cookie」时的原有错误语义，交给 service 统一返回未登录。
+		candidates = []string{""}
 	}
-	if expected := c.GetHeader("X-Canvas-Expected-User"); expected != "" && expected != user.ID {
-		return nil, service.Forbidden("账号已切换，请重新加载后重试")
+	var lastErr error
+	for _, token := range candidates {
+		user, err := svc.CurrentUser(token)
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		if expected := c.GetHeader("X-Canvas-Expected-User"); expected != "" && expected != user.ID {
+			return nil, service.Forbidden("账号已切换，请重新加载后重试")
+		}
+		return user, nil
 	}
-	return user, nil
+	return nil, lastErr
 }
 
 func sessionCookie(c *gin.Context) string {
 	value, _ := c.Cookie(service.SessionCookieName)
 	return value
+}
+
+// sessionCookieCandidates 返回请求里全部同名会话 Cookie 的值（去重、跳过空值）。
+//
+// 浏览器可能同时持有 host-only 与父域（Domain=.example.com）两条同名 Cookie：
+// 先前的实现只取第一条，一旦第一条是过期的 host-only 条目，有效会话就会被判定
+// 为未登录——表现为登录接口返回用户信息，但紧接着 /api/auth/session 返回
+// user=null。这里把所有候选值取出，由 currentUser 逐个尝试。
+func sessionCookieCandidates(c *gin.Context) []string {
+	cookies := c.Request.Cookies()
+	values := make([]string, 0, len(cookies))
+	seen := make(map[string]struct{}, len(cookies))
+	for _, cookie := range cookies {
+		if cookie.Name != service.SessionCookieName {
+			continue
+		}
+		value := strings.TrimSpace(cookie.Value)
+		if value == "" {
+			continue
+		}
+		if _, ok := seen[value]; ok {
+			continue
+		}
+		seen[value] = struct{}{}
+		values = append(values, value)
+	}
+	return values
 }
 
 func passwordResetRateLimitSubject(value string) string {
@@ -829,16 +866,30 @@ func sessionCookieDomain(c *gin.Context, svc *service.Service) string {
 
 func setSessionCookie(c *gin.Context, value string, maxAge int) {
 	secure := c.Request.TLS != nil || strings.EqualFold(strings.TrimSpace(c.GetHeader("X-Forwarded-Proto")), "https")
+	domain := sessionCookieDomain(c, svcFromContext(c))
 	http.SetCookie(c.Writer, &http.Cookie{
 		Name:     service.SessionCookieName,
 		Value:    value,
 		Path:     "/",
-		Domain:   sessionCookieDomain(c, svcFromContext(c)),
+		Domain:   domain,
 		MaxAge:   maxAge,
 		HttpOnly: true,
 		SameSite: http.SameSiteLaxMode,
 		Secure:   secure,
 	})
+	if domain != "" {
+		// 历史版本在关闭 Domain 放宽时下发过 host-only 同名 Cookie，两者共存会让
+		// 请求带两个同名值，后端可能读到过期的那条。登录成功时顺手清掉 host-only 作用域。
+		http.SetCookie(c.Writer, &http.Cookie{
+			Name:     service.SessionCookieName,
+			Value:    "",
+			Path:     "/",
+			MaxAge:   -1,
+			HttpOnly: true,
+			SameSite: http.SameSiteLaxMode,
+			Secure:   secure,
+		})
+	}
 }
 
 func clearSessionCookie(c *gin.Context) {
