@@ -113,7 +113,7 @@ func TestFallbackKnownWireTextClaude(t *testing.T) {
 // 标准 Responses 响应必须由兜底提取正文，任务收尾不再失败。
 func TestManifestParseResponsesFallback(t *testing.T) {
 	adapter := manifestAdapter{manifest: Manifest{
-		Metadata: Metadata{ID: "openai-responses"},
+		Metadata:    Metadata{ID: "openai-responses"},
 		Contributes: ManifestContributions{Providers: []ManifestProvider{{}}},
 		Response: ManifestResponse{
 			Status:         "succeeded",

@@ -1,0 +1,106 @@
+{
+  "apiVersion": "yingce.plugin/v2",
+  "id": "topapis-asyncgw-image",
+  "name": "Topapis AsyncGW Image",
+  "version": "1.0.2",
+  "author": "Topapis",
+  "description": "Topapis AsyncGW 异步生图协议插件：URL 拉图模式，画布零图片传输，提交即返回 job_id。",
+  "documentation": "# Topapis AsyncGW Image 1.0.2\n\n异步生图声明式协议（URL 拉图模式）。渠道 Base URL 指向 AsyncGW 网关（如 http://10.10.10.10:18087），\nBearer API Key 使用 new-api 令牌。\n\n## 流程\n\n1. 创建：POST /v1/async/images/edits，JSON 体 {model, prompt, size, quality, n, image_urls:[...]}，\n   立即返回 job_id。参考图以 URL 传递，由网关代为拉取（画布零图片传输）。\n2. 轮询：GET /v1/async/jobs/{job_id}，status ∈ queued/running/completed/failed。\n3. 完成后 data 数组带图片 URL；结果在网关保留 24 小时。\n\n## 渠道配置\n\n| 字段 | 值 |\n| --- | --- |\n| Base URL | http://10.10.10.10:18087 |\n| API Key | new-api 令牌（sk-...） |\n| 协议 | topapis-asyncgw-image |",
+  "enabled": true,
+  "runtime": {},
+  "permissions": ["generation.run", "media.read"],
+  "configuration": {
+    "fields": [
+      {"name": "apiKey", "type": "secret", "label": "API Key", "required": true}
+    ]
+  },
+  "contributes": {
+    "providers": [
+      {
+        "id": "topapis-asyncgw-image",
+        "label": "Topapis AsyncGW Image",
+        "capabilities": ["image"],
+        "scopes": ["admin.system-channel", "user.custom-channel", "canvas", "creation", "agent"],
+        "baseUrl": "http://10.10.10.10:18087",
+        "auth": {"type": "bearer", "field": "apiKey"},
+        "parameters": [
+          {"name": "model", "type": "string", "required": true, "description": "图片模型 ID。", "mapping": "model"},
+          {"name": "prompt", "type": "string", "required": true, "description": "图片提示词。", "mapping": "prompt"},
+          {"name": "images", "type": "media[]", "description": "参考图，以 URL 传递，由网关拉取。", "mapping": "image_urls"},
+          {"name": "imageCount", "type": "integer", "description": "输出数量。", "mapping": "n"},
+          {"name": "aspectRatio", "type": "string", "description": "比例或尺寸（1:1 / 1024x1024）。", "mapping": "size"},
+          {"name": "resolution", "type": "string", "description": "分辨率档位。", "mapping": "quality"},
+          {"name": "quality", "type": "string", "description": "质量档位。", "mapping": "quality"},
+          {"name": "providerOptions", "type": "object", "description": "插件命名空间内的扩展字段。", "mapping": "provider-specific fields"}
+        ],
+        "create": {
+          "method": "POST",
+          "path": "/v1/async/images/edits",
+          "pathTemplate": {
+            "$if": {
+              "condition": {
+                "$gt": [
+                  {"$len": {"$ref": "request.images"}},
+                  0
+                ]
+              },
+              "else": "/v1/async/images/generations",
+              "then": "/v1/async/images/edits"
+            }
+          },
+          "contentType": "application/json",
+          "body": {
+            "model": {"$omitEmpty": {"$ref": "request.model"}},
+            "prompt": {"$omitEmpty": {"$ref": "request.prompt"}},
+            "n": {"$omitEmpty": {"$ref": "request.imageCount"}},
+            "size": {"$omitEmpty": {"$ref": "request.aspectRatio"}},
+            "quality": {"$omitEmpty": {"$ref": "request.quality"}},
+            "image_urls": {
+              "$map": {
+                "as": "media",
+                "from": {"$ref": "request.images"},
+                "in": {
+                  "$if": {
+                    "condition": {"$ref": "media.dataUrl"},
+                    "else": {"$ref": "media.url"},
+                    "then": {"$ref": "media.dataUrl"}
+                  }
+                }
+              }
+            }
+          }
+        },
+        "poll": {
+          "method": "GET",
+          "path": "/v1/async/jobs/{{taskId}}"
+        },
+        "response": {
+          "errorPaths": ["error.message"],
+          "resultEphemeral": true,
+          "taskId": {
+            "$coalesce": [
+              {"$ref": "response.job_id"},
+              {"$ref": "response.task_id"},
+              {"$ref": "taskId"}
+            ]
+          },
+          "status": {
+            "$coalesce": [
+              {"$ref": "response.status"},
+              "queued"
+            ]
+          },
+          "message": {
+            "$coalesce": [
+              {"$ref": "response.error"},
+              {"$ref": "response.message"}
+            ]
+          },
+          "images": {
+            "$ref": "response.data"
+          }
+        }
+      }
+    ]
+  }
+}
