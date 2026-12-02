@@ -1,3 +1,41 @@
+## v1.8.7.2-mc-r5
+
+修复「登录成功却立刻变回未登录」，并补齐生图比例与电商文本链路的两处兜底。
+
+### 会话 Cookie 只取第一条导致登录即掉线
+
+浏览器可能同时持有两条同名会话 Cookie：一条是早期留下的 host-only 条目
+（`Domain` 为空，只对 `app.topapis.cn` 生效），一条是现在下发的
+`Domain=.topapis.cn` 条目。`currentUser` 原来只调用 `c.Cookie()` 取第一条，
+一旦第一条是过期的 host-only 条目，`/api/auth/session` 就会返回 `user:null`——
+表现为登录接口明明返回了用户信息，刷新页面却又是未登录状态。
+
+- 新增 `sessionCookieCandidates`：收集请求里全部同名会话 Cookie 的值，去重并
+  跳过空值，交给 `currentUser` 逐个尝试，命中即返回。
+- 无 Cookie 时仍走原有错误语义（交给 service 统一返回未登录），不改变鉴权行为。
+- 账号切换保护不变：命中有效会话后依然校验 `X-Canvas-Expected-User`。
+
+### 生图比例与分辨率缺省档
+
+多档 `presets` 的模型没有分辨率选择器时，`StandardImageSizeEncoding` 仍要求
+像素尺寸，前端只提交 `1:1` 之类比例就会 400。`topapis-asyncgw-image` 插件补上
+`size.parameter=aspect_ratio` 与 `size.defaultTier="1k"`，由插件侧完成比例到像素
+的换算；同时补充回归测试锁定这一约定。
+
+### 声明式文本协议正文兜底
+
+Responses 类渠道的实际正文位于 `output[].content[].text`，而 manifest 提取
+只处理 `output_text` 时会得到空串，电商 Agent 的「商品分析」因此判为失败。
+`fallbackKnownWireText` 在 manifest 结果为空时按已知线格式识别 Responses、
+Chat Completions 与 Claude 的正文位置，仅在兜底路径生效。
+
+### 部署配置
+
+- CORS 放行 `app.topapis.cn`、`studio.topapis.cn`，与 `creart.vip` 主域并列。
+- `CANVAS_PUBLIC_BASE_URL` 指向可外部访问的 `https://www.creart.vip`。
+- 新增 `NO_PROXY` 国内后缀兜底，避免临时注入全局代理时把国内 https 上游
+  （`api.topapis.cn`、`g.topapis.cn`）一并绕出境外。
+
 ## v1.8.7.2-mc-r4
 
 修复升级失败后无法自动回退、以及静态站容器异常拖垮整次升级的两个缺陷。
