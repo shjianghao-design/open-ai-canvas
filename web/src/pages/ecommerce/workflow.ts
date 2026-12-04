@@ -274,6 +274,25 @@ export function assertCommerceImageReferenceCapacity(referenceCount: number, mod
 }
 
 /**
+ * 画幅/分辨率是否可提交。提交时会先用 normalizeImageValue 换算（自动 → 模型默认、
+ * 比例 → 声明像素），因此校验必须复用同一条链路，不能直接拿计划里的原始值去比对
+ * 能力数组：参数化模型的 size 只声明 binding 而把候选值放在 presets 里，原始值永远
+ * 不在 values 中，会造成「任何画幅都不支持」的死锁。
+ */
+export function assertCommerceImageSelection(profile: ImageCapabilityConfig, ratio: string, resolution: string, label = "") {
+    const prefix = label ? `${label}的` : "";
+    const unsupported = () => new Error(`${prefix}画幅或分辨率不受当前模型支持，请重新选择模型或画幅`);
+    if (profile.size.parameter === "none") return;
+    const { size } = commerceImageParameters(profile, ratio, resolution);
+    const tier = resolution && resolution !== "auto" ? resolution : profile.resolution.default;
+    // 提交的是比例时，后端会按 presets 换算像素；所以比例只要在该档位有预设就算受支持。
+    const presetMatches = (profile.size.presets || []).some((preset) => (preset.size === size || preset.ratio === size) && (!tier || preset.tier === tier));
+    const accepted = size === "auto" || profile.size.allowCustom || profile.size.values.includes(size) || presetMatches;
+    if (!accepted) throw unsupported();
+    if (profile.resolution.supported && resolution && resolution !== "auto" && !profile.resolution.values.includes(resolution)) throw unsupported();
+}
+
+/**
  * The size an image is generated and quoted at: 自动 becomes the platform and type recommendation
  * (commerceAutoRatio) when the image model offers that ratio, otherwise it stays the model's own auto size. A set
  * uses the set's recommendation for every image. The plan itself keeps "auto".
@@ -363,7 +382,7 @@ export async function submitCommerceImages(config: Config, draft: EcommerceDraft
         if (!profile) throw new Error(`第 ${index + 1} 张图片模型不可用`);
         const refs = commerceImageReferences(draft, planned, index, clone);
         assertCommerceImageReferenceCapacity(refs.length, profile.references.maxImages);
-        if (!profile.size.values.includes(planned.ratio) || (profile.resolution.supported && !profile.resolution.values.includes(planned.resolution))) throw new Error(`第 ${index + 1} 张的比例或分辨率不受支持`);
+        assertCommerceImageSelection(profile, commerceGenerationRatio(config, draft, planned), planned.resolution, `第 ${index + 1} 张`);
         const image = { ...planned, ratio: commerceGenerationRatio(config, draft, planned) };
         const parameters = commerceImageParameters(profile, image.ratio, image.resolution);
         return [{ image, index, refs, parameters, receiptKey: `ecommerce-task:${project.id}:${image.id}` }];

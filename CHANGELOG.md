@@ -1,3 +1,25 @@
+## v1.8.7.2-mc-r6
+
+修复电商工作台点击生成时报「当前模型不支持所选画幅或分辨率」的死锁。
+
+### 参数化模型的画幅候选被投影层清空
+
+`projectImageParameters` 投影 `parameters[].size` 时只读取该字段的 `values`。线上 17 个模型的
+`size` 仅声明 `binding`/`encoding`，实际候选值位于顶层 `values` 与 `presets`；投影后
+`size.values` 变为空数组、`allowCustom=true`，而页面校验使用
+`profile.size.values.includes(planned.ratio)` 判断，任何画幅都不在空数组中，每次生成都被拦截。
+界面同时退化为只剩「自动」一个选项，而 `auto` 同样不在空数组内，形成无法绕过的死锁。
+
+- 投影时按「字段自身 values → 顶层 values → presets 推导值」的优先级恢复候选集；
+  声明默认值为 `auto` 时将其并入候选，保证默认值合法。
+- 新增 `assertCommerceImageSelection`，复用 `commerceImageParameters` 的真实换算链路，
+  按像素值、比例对应档位预设、`auto`、`allowCustom` 四类情况判定，并校验分辨率档位；
+  页面预览与提交两处硬校验统一改用该函数。
+- 新增回归测试，以线上真实配置形态锁定该行为。
+
+受影响模型包括 `gpt-image-2`、`gpt-image-2.5`、`gpt-image-2.5/2.6-flare`、
+`gpt-image-2.5/2.6-pro`、`grok-imagine-image-2.0`、`nano-banana-2`、`nano-banana-pro` 等。
+
 ## v1.8.7.2-mc-r5
 
 修复「登录成功却立刻变回未登录」，并补齐生图比例与电商文本链路的两处兜底。

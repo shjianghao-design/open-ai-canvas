@@ -131,6 +131,23 @@ export function projectImageParameters(profile: ImageCapabilityConfig, parameter
         return { supported: Boolean(p), values: (p?.values || []).map(String), default: String(p?.default ?? p?.values?.[0] ?? "auto") };
     };
     const size = active.get("size");
+    // size 字段可以只声明 binding/encoding 而不列 values，此时真正可用的是
+    // profile.size.presets（声明式尺寸表）。若直接采信空的 values，画布会退化成
+    // 只剩一个 "auto" 选项，并且 "auto" 又不在空数组里，导致任何画幅都无法提交。
+    const declaredSizeValues = (size?.values || []).map(String);
+    const presetSizeValues = Array.from(new Set((profile.size.presets || []).map((preset) => String(preset.size)).filter(Boolean)));
+    const inheritedSizeValues = (profile.size.values || []).map(String);
+    // 优先级：字段自身 values → 既有顶层 values → presets 推导值。
+    const concreteSizeValues = declaredSizeValues.length ? declaredSizeValues : inheritedSizeValues.length ? inheritedSizeValues : presetSizeValues;
+    const declaredSizeDefault = String(size?.default ?? "");
+    // 声明的默认值是 auto 时，auto 本身就是合法选项，必须一并进入候选集，
+    // 否则默认值不在候选集内，UI 只剩一个不可提交的项。
+    const prefersAuto = declaredSizeDefault === "auto";
+    const effectiveSizeValues = prefersAuto && concreteSizeValues.length && !concreteSizeValues.includes("auto") ? ["auto", ...concreteSizeValues] : concreteSizeValues;
+    const effectiveSizeDefault =
+        declaredSizeDefault && (effectiveSizeValues.includes(declaredSizeDefault) || !effectiveSizeValues.length)
+            ? declaredSizeDefault
+            : effectiveSizeValues.find((value) => value === profile.size.default) || effectiveSizeValues[0] || declaredSizeDefault || "auto";
     return {
         ...profile,
         parameters,
@@ -143,18 +160,18 @@ export function projectImageParameters(profile: ImageCapabilityConfig, parameter
             ? {
                   ...profile.size,
                   parameter: size.encoding
-                      ? (size.encoding === "pixels" || size.values?.some((v) => String(v).includes("x"))) && !size.values?.some((v) => String(v).includes(":"))
+                      ? (size.encoding === "pixels" || effectiveSizeValues.some((v) => v.includes("x"))) && !effectiveSizeValues.some((v) => v.includes(":"))
                           ? "size"
                           : "aspect_ratio"
                       : profile.size.parameter === "none"
                         ? "aspect_ratio"
                         : profile.size.parameter,
-                  values: (size.values || []).map(String),
-                  default: String(size.default ?? size.values?.[0] ?? "auto"),
-                  allowCustom: !size.values?.length,
+                  values: effectiveSizeValues,
+                  default: effectiveSizeDefault,
+                  allowCustom: !effectiveSizeValues.length,
                   presets: profile.size.presets?.filter(
                       (p) =>
-                          (!size.values?.length || size.values.includes(p.ratio) || size.values.includes(p.size)) &&
+                          (!declaredSizeValues.length || declaredSizeValues.includes(p.ratio) || declaredSizeValues.includes(p.size)) &&
                           (!active.has("imageResolution") || !active.get("imageResolution")?.values?.length || active.get("imageResolution")!.values!.includes(p.tier)),
                   ),
               }

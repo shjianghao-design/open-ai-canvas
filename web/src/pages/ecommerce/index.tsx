@@ -90,6 +90,7 @@ import {
     commerceImageReferences,
     manuallyEditedCommerceImage,
     assertCommerceImageReferenceCapacity,
+    assertCommerceImageSelection,
     commerceRegenerationVariation,
 } from "./workflow";
 import { normalizeCreativeOptions } from "./creative-controls";
@@ -1473,7 +1474,7 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
                 if (!profile || !imageModels.includes(planned.imageModel)) throw new Error("图片模型已不可用，请重新选择");
                 const refs = commerceImageReferences(selectedDraft, planned, index, false);
                 assertCommerceImageReferenceCapacity(refs.length, profile.references.maxImages);
-                if (!profile.size.values.includes(planned.ratio) || (profile.resolution.supported && !profile.resolution.values.includes(planned.resolution))) throw new Error("当前模型不支持所选画幅或分辨率");
+                assertCommerceImageSelection(profile, commerceGenerationRatio(config, selectedDraft, planned), planned.resolution);
                 // 自动 is generated at the platform recommendation when the model supports it; the plan keeps "auto".
                 const image = { ...planned, ratio: commerceGenerationRatio(config, selectedDraft, planned) };
                 const parameters = commerceImageParameters(profile, image.ratio, image.resolution);
