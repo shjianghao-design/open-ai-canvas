@@ -26,6 +26,11 @@ services:
       # app.topapis.cn 走国内直连（备案子域），studio.topapis.cn 是内部预览。
       CANVAS_CORS_ORIGINS: https://creart.vip,https://www.creart.vip,https://app.topapis.cn,https://studio.topapis.cn
       CANVAS_PUBLIC_BASE_URL: https://www.creart.vip
+      # MCP 服务端（对外给 WorkBuddy 等宿主）：r8 镜像含 MCP 代码但默认关闭。
+      # 对外基址留空时由 nginx 透传的 X-Forwarded-Host/Proto 推导，
+      # 换域名不必改这里；仅在反代未透传头时才需要显式指定。
+      CANVAS_MCP_ENABLED: "true"
+      CANVAS_MCP_PUBLIC_BASE_URL: ""
       CANVAS_LOG_LEVEL: info
       CANVAS_LOG_FORMAT: text
       # GitHub 出站（可选，默认关闭）：生产网络把 raw.githubusercontent.com 解析成

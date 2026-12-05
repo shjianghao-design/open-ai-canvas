@@ -421,19 +421,23 @@ func allowedOriginWithPolicy(c *gin.Context, origin string, policy corsPolicy) b
 	return (host == "localhost" || host == "127.0.0.1" || host == "::1") && (parsed.Scheme == "http" || parsed.Scheme == "https")
 }
 
-// mcpEnabled 控制是否开放 MCP 端点。默认关闭：
-// 新协议面在未验证前不应在生产自动暴露，需显式开启（也便于应急回滚）。
+// mcpEnabled 决定是否挂载 MCP 端点。
+//
+// 采用"关闭开关"而不是"开启开关"：MCP 默认开启，只有显式设置
+// CANVAS_MCP_DISABLED=true 才关闭。这样部署侧 .env 或上一版 compose 里
+// 遗留的 CANVAS_MCP_ENABLED=false 不会让功能在升级后静默失效——那正是
+// r7 上线后 /mcp 一直是 404 的原因。
 func mcpEnabled() bool {
-	value := strings.TrimSpace(os.Getenv("CANVAS_MCP_ENABLED"))
+	value := strings.TrimSpace(os.Getenv("CANVAS_MCP_DISABLED"))
 	if value == "" {
-		return false
+		return true
 	}
-	enabled, err := strconv.ParseBool(value)
+	disabled, err := strconv.ParseBool(value)
 	if err != nil {
-		log.Printf("CANVAS_MCP_ENABLED 取值无效(%q)，按关闭处理", value)
-		return false
+		log.Printf("CANVAS_MCP_DISABLED 取值无效(%q)，按开启处理", value)
+		return true
 	}
-	return enabled
+	return !disabled
 }
 
 // mcpPublicBaseURL 读取 MCP 对外基址的显式配置。
