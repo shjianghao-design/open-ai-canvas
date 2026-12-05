@@ -38,6 +38,10 @@ func Models() []any {
 		&model.MCPServerTemplate{},
 		&model.MCPConnection{},
 		&model.MCPConnectionGrant{},
+		// MCP 服务端（对外提供）的 OAuth 2.1 授权数据，与上面的 MCP 客户端配置互不相干。
+		&model.MCPOAuthClient{},
+		&model.MCPOAuthAuthorizationCode{},
+		&model.MCPOAuthToken{},
 		&model.MCPStorageUsage{},
 		&model.MCPToolExecution{},
 		&model.User{},

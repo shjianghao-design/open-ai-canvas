@@ -1,0 +1,39 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "open-ai-canvas",
+  "version": "1.0.0",
+  "description": "把「影策 / open-ai-canvas」画布平台接入 WorkBuddy：读取画布、编辑节点与连线、查询生成任务、创建媒体生成草稿。",
+  "keywords": ["mcp", "canvas"],
+  "extensions": {
+    "ai.workbuddy": {
+      "schemaVersion": "1.0.0",
+      "display": {
+        "name": "影策画布",
+        "name_zh": "影策画布",
+        "name_en": "Open AI Canvas",
+        "description_zh": "读取与编辑 open-ai-canvas 画布，查询生成任务。首次连接会跳转画布账号登录并申请授权。",
+        "description_en": "Read and edit open-ai-canvas canvases, query generation tasks. First connection redirects to canvas account login for authorization.",
+        "examples_zh": [
+          "列出我的画布，找到最近编辑的那个",
+          "在这张画布上加一个图片节点，接在现有连线后面",
+          "看看当前的生成任务跑到哪一步了",
+          "列出可用的模型"
+        ],
+        "examples_en": [
+          "List my canvases and find the most recently edited one",
+          "Add an image node to this canvas, wired after the existing edge",
+          "Check the progress of current generation tasks",
+          "List available models"
+        ]
+      },
+      "policy": {
+        "minWorkbuddyVersion": "4.24.0",
+        "mcpServers": {
+          "open-ai-canvas": {
+            "timeout": 30000
+          }
+        }
+      }
+    }
+  }
+}

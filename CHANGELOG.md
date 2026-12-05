@@ -1,3 +1,28 @@
+## v1.8.7.2-mc-r7
+
+画布平台新增 MCP 服务端：作为 MCP 服务端对外提供画布能力，WorkBuddy 等宿主可通过标准
+OAuth 2.1 授权后调用画布工具。与既有的「画布当 MCP 客户端」子系统互不影响。
+
+### 新增的对外能力
+
+- 传输层：MCP 2025-06-18，streamable-http，无状态模式，端点 `/mcp`。
+- 授权：OAuth 2.1 授权码 + PKCE(S256)，动态客户端注册（RFC 7591）、资源与授权服务器
+  元数据发现（RFC 9728 / RFC 8414）、刷新令牌轮换与重放检测、撤销（RFC 7009）。
+- 工具按 scope 裁剪：`mcp:read` 6 个只读工具、`mcp:canvas` 7 个含写操作、
+  `mcp:generate` 全量 8 个（含 `media_draft`）。
+- 令牌只保存哈希，客户端凭据加密落库；撤销后立即失效，不再降级放行。
+
+### 默认关闭，需显式开启
+
+`CANVAS_MCP_ENABLED` 默认 `false`。开启前必须让 nginx 为 `/mcp`、`/oauth/`、
+`/.well-known/` 单独反代到后端，否则请求会被 `try_files` 兜成 `index.html`，
+宿主拿到的 OAuth 元数据是 HTML 而不是 JSON，连接器直接判定授权失败。
+
+- `CANVAS_MCP_PUBLIC_BASE_URL` 与 `CANVAS_PUBLIC_BASE_URL` 刻意分开：前者是 OAuth
+  元数据回报的对外基址，后者是模型上游签名链接的地址，同一个变量两种语义会混淆。
+- `/mcp` 必须关闭代理缓冲（`proxy_buffering off`），否则 streamable-http 的 SSE
+  会被 nginx 挂住到连接结束，工具调用永远不返回。
+
 ## v1.8.7.2-mc-r6
 
 修复电商工作台点击生成时报「当前模型不支持所选画幅或分辨率」的死锁。

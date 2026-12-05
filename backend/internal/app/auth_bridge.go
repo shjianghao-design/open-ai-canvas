@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"yingce/backend/internal/auth"
+	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
 )
 
@@ -401,6 +402,27 @@ func validateEmail(value string) error {
 
 func hashToken(token string) string {
 	return auth.HashToken(token)
+}
+
+// UserByID 按主键读取用户，供 MCP Bearer 鉴权把令牌归属还原为账号。
+// 只返回启用状态的账号；禁用账号等同于鉴权失败。
+func (s *Service) UserByID(userID string) (*model.User, error) {
+	if userID == "" {
+		return nil, kernel.Unauthorized("缺少用户标识")
+	}
+	user, err := s.repo.User(userID)
+	if err != nil {
+		return nil, kernel.Unauthorized("账号不存在")
+	}
+	if user.Status != model.UserStatusActive {
+		return nil, kernel.Forbidden("该账号已被禁用")
+	}
+	return user, nil
+}
+
+// UserFromCookie 用平台会话 Cookie 还原用户，供 OAuth 授权页复用登录态。
+func (s *Service) UserFromCookie(cookieValue string) (*model.User, error) {
+	return s.CurrentUser(cookieValue)
 }
 
 func randomToken() string {

@@ -142,6 +142,12 @@ func run(ctx context.Context) error {
 	registerSystemStatusRoutes(api, status)
 	handler.RegisterOAuthCallbackRoutes(r, svc)
 	handler.RegisterCanvasAPI(api, svc)
+	// MCP 端点必须挂在根路由：OAuth 的 .well-known 与 /oauth/* 需为站点根路径。
+	handler.RegisterMCPServerRoutes(r, svc, handler.MCPConfig{
+		Enabled:       mcpEnabled(),
+		PublicBaseURL: mcpPublicBaseURL(),
+		Path:          env("CANVAS_MCP_PATH", "/mcp"),
+	})
 	r.NoRoute(handler.SystemProxyNoRouteHandler(svc))
 
 	listener, err := net.Listen("tcp", addr)
@@ -413,4 +419,36 @@ func allowedOriginWithPolicy(c *gin.Context, origin string, policy corsPolicy) b
 	}
 	host := strings.ToLower(parsed.Hostname())
 	return (host == "localhost" || host == "127.0.0.1" || host == "::1") && (parsed.Scheme == "http" || parsed.Scheme == "https")
+}
+
+// mcpEnabled 控制是否开放 MCP 端点。默认关闭：
+// 新协议面在未验证前不应在生产自动暴露，需显式开启（也便于应急回滚）。
+func mcpEnabled() bool {
+	value := strings.TrimSpace(os.Getenv("CANVAS_MCP_ENABLED"))
+	if value == "" {
+		return false
+	}
+	enabled, err := strconv.ParseBool(value)
+	if err != nil {
+		log.Printf("CANVAS_MCP_ENABLED 取值无效(%q)，按关闭处理", value)
+		return false
+	}
+	return enabled
+}
+
+// mcpPublicBaseURL 决定 OAuth 元数据里回报的对外地址。
+// 优先读专用变量 CANVAS_MCP_PUBLIC_BASE_URL，避免与模型上游使用的
+// CANVAS_PUBLIC_BASE_URL 语义混用；仅当专用变量为空时才回退到后者。
+// 必须配置为真实外部可达地址，否则宿主拿到内网地址会授权失败。
+func mcpPublicBaseURL() string {
+	for _, key := range []string{"CANVAS_MCP_PUBLIC_BASE_URL", "CANVAS_PUBLIC_BASE_URL"} {
+		if value := strings.TrimSpace(os.Getenv(key)); value != "" {
+			return strings.TrimRight(value, "/")
+		}
+	}
+	port := strings.TrimSpace(os.Getenv("CANVAS_HTTP_PORT"))
+	if port == "" {
+		return "http://localhost:8080"
+	}
+	return "http://localhost:" + port
 }

@@ -96,6 +96,12 @@ services:
       CANVAS_MCP_ALLOWED_PRIVATE_HOSTS: ${CANVAS_MCP_ALLOWED_PRIVATE_HOSTS:-}
       CANVAS_CORS_ORIGINS: ${CANVAS_CORS_ORIGINS:-}
       CANVAS_PUBLIC_BASE_URL: ${CANVAS_PUBLIC_BASE_URL:-}
+      # MCP 服务端（对外给 WorkBuddy 连接器）：默认关闭，需显式开启。
+      # CANVAS_MCP_PUBLIC_BASE_URL 是 OAuth 元数据回报的对外基址，刻意与
+      # CANVAS_PUBLIC_BASE_URL（模型上游签名链接）分开，避免一个变量两种语义。
+      CANVAS_MCP_ENABLED: ${CANVAS_MCP_ENABLED:-false}
+      CANVAS_MCP_PUBLIC_BASE_URL: ${CANVAS_MCP_PUBLIC_BASE_URL:-}
+      CANVAS_MCP_PATH: ${CANVAS_MCP_PATH:-/mcp}
       CANVAS_UPDATER_SOCKET: /run/open-ai-canvas-updater/updater.sock
       CANVAS_UPDATER_TOKEN: ${CANVAS_UPDATER_TOKEN:-}
       YINGCE_AGENT_URL: http://yingce-agent:8081
