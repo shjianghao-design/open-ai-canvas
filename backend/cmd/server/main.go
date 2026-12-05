@@ -436,19 +436,11 @@ func mcpEnabled() bool {
 	return enabled
 }
 
-// mcpPublicBaseURL 决定 OAuth 元数据里回报的对外地址。
-// 优先读专用变量 CANVAS_MCP_PUBLIC_BASE_URL，避免与模型上游使用的
-// CANVAS_PUBLIC_BASE_URL 语义混用；仅当专用变量为空时才回退到后者。
-// 必须配置为真实外部可达地址，否则宿主拿到内网地址会授权失败。
+// mcpPublicBaseURL 读取 MCP 对外基址的显式配置。
+//
+// 刻意不读 CANVAS_PUBLIC_BASE_URL：那个变量是"服务器对模型上游可访问的地址"，
+// 可能是内网地址，拿来当 OAuth issuer 会直接让宿主授权失败。
+// 留空时由请求头 X-Forwarded-Host/Proto 推导（见 handler.mcpRequestBaseURL）。
 func mcpPublicBaseURL() string {
-	for _, key := range []string{"CANVAS_MCP_PUBLIC_BASE_URL", "CANVAS_PUBLIC_BASE_URL"} {
-		if value := strings.TrimSpace(os.Getenv(key)); value != "" {
-			return strings.TrimRight(value, "/")
-		}
-	}
-	port := strings.TrimSpace(os.Getenv("CANVAS_HTTP_PORT"))
-	if port == "" {
-		return "http://localhost:8080"
-	}
-	return "http://localhost:" + port
+	return strings.TrimRight(strings.TrimSpace(os.Getenv("CANVAS_MCP_PUBLIC_BASE_URL")), "/")
 }

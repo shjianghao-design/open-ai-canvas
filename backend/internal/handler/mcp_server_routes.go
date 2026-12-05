@@ -67,57 +67,104 @@ func RegisterMCPServerRoutes(r *gin.Engine, svc *app.Service, cfg MCPConfig) {
 	if !cfg.Enabled {
 		return
 	}
-	paths := ResolveMCPPaths(cfg.PublicBaseURL, cfg.Path)
-
 	store := mcpauth.NewStore(svc.DB())
-	handlers := mcpauth.NewHandlers(mcpauth.Config{
-		Store:         store,
-		Issuer:        paths.IssuerBase,
-		Resource:      paths.MCP,
-		PublicBaseURL: strings.TrimRight(cfg.PublicBaseURL, "/"),
-		Session:       mcpSessionResolver(svc),
-		LoginURL:      mcpLoginURL,
-		Consent:       nil,
-	})
+	mcpPath := strings.TrimSpace(cfg.Path)
+	if mcpPath == "" {
+		mcpPath = "/mcp"
+	}
+	if !strings.HasPrefix(mcpPath, "/") {
+		mcpPath = "/" + mcpPath
+	}
+
+	// 授权服务器按请求重建：未配置环境变量时，对外基址由反向代理透传的
+	// X-Forwarded-Host / X-Forwarded-Proto 推导，同一镜像可服务多个域名，
+	// 也不必为了换个域名去改服务器上的 .env。
+	newHandlers := func(base string) *mcpauth.Handlers {
+		paths := ResolveMCPPaths(base, mcpPath)
+		return mcpauth.NewHandlers(mcpauth.Config{
+			Store:         store,
+			Issuer:        paths.IssuerBase,
+			Resource:      paths.MCP,
+			PublicBaseURL: strings.TrimRight(base, "/"),
+			Session:       mcpSessionResolver(svc),
+			LoginURL:      mcpLoginURL,
+			Consent:       nil,
+		})
+	}
+	serve := func(fn func(*mcpauth.Handlers, http.ResponseWriter, *http.Request)) gin.HandlerFunc {
+		return func(c *gin.Context) {
+			fn(newHandlers(mcpRequestBaseURL(cfg.PublicBaseURL, c.Request)), c.Writer, c.Request)
+		}
+	}
 
 	// --- 授权发现 ---
 	// 两个 well-known 路径都要给：不同 MCP 宿主探测顺序不一致。
 	wellKnown := r.Group("/.well-known")
-	wellKnown.GET("/oauth-protected-resource", gin.WrapF(handlers.ProtectedResourceMetadata))
-	wellKnown.GET("/oauth-protected-resource/*rest", gin.WrapF(handlers.ProtectedResourceMetadata))
-	wellKnown.GET("/oauth-authorization-server", gin.WrapF(handlers.AuthorizationServerMetadata))
-	wellKnown.GET("/oauth-authorization-server/*rest", gin.WrapF(handlers.AuthorizationServerMetadata))
+	wellKnown.GET("/oauth-protected-resource", serve(func(h *mcpauth.Handlers, w http.ResponseWriter, r *http.Request) { h.ProtectedResourceMetadata(w, r) }))
+	wellKnown.GET("/oauth-protected-resource/*rest", serve(func(h *mcpauth.Handlers, w http.ResponseWriter, r *http.Request) { h.ProtectedResourceMetadata(w, r) }))
+	wellKnown.GET("/oauth-authorization-server", serve(func(h *mcpauth.Handlers, w http.ResponseWriter, r *http.Request) { h.AuthorizationServerMetadata(w, r) }))
+	wellKnown.GET("/oauth-authorization-server/*rest", serve(func(h *mcpauth.Handlers, w http.ResponseWriter, r *http.Request) { h.AuthorizationServerMetadata(w, r) }))
 
 	// --- OAuth 端点 ---
 	oauth := r.Group("/oauth")
-	oauth.POST("/register", gin.WrapF(handlers.Register))
-	oauth.GET("/authorize", gin.WrapF(handlers.Authorize))
-	oauth.POST("/token", gin.WrapF(handlers.Token))
-	oauth.POST("/revoke", gin.WrapF(handlers.Revoke))
+	oauth.POST("/register", serve(func(h *mcpauth.Handlers, w http.ResponseWriter, r *http.Request) { h.Register(w, r) }))
+	oauth.GET("/authorize", serve(func(h *mcpauth.Handlers, w http.ResponseWriter, r *http.Request) { h.Authorize(w, r) }))
+	oauth.POST("/token", serve(func(h *mcpauth.Handlers, w http.ResponseWriter, r *http.Request) { h.Token(w, r) }))
+	oauth.POST("/revoke", serve(func(h *mcpauth.Handlers, w http.ResponseWriter, r *http.Request) { h.Revoke(w, r) }))
 
 	// --- MCP 端点 ---
-	mcpHandler := mcpserver.Handler(mcpserver.Deps{
-		Service:       svc,
-		Auth:          store,
-		Resource:      paths.MCP,
-		PublicBaseURL: strings.TrimRight(cfg.PublicBaseURL, "/"),
-	})
 	// 强制鉴权必须在进入 MCP 协议处理之前完成：
 	// 否则已撤销的令牌会被"降级为只读"而不是被拒绝，等同于越权。
-	guard := mcpserver.RequireAuth(mcpserver.Deps{
-		Service:       svc,
-		Auth:          store,
-		Resource:      paths.MCP,
-		PublicBaseURL: strings.TrimRight(cfg.PublicBaseURL, "/"),
-	}, paths.ResourceMD)
+	mcpFinal := func(c *gin.Context) {
+		base := mcpRequestBaseURL(cfg.PublicBaseURL, c.Request)
+		paths := ResolveMCPPaths(base, mcpPath)
+		deps := mcpserver.Deps{
+			Service:       svc,
+			Auth:          store,
+			Resource:      paths.MCP,
+			PublicBaseURL: strings.TrimRight(base, "/"),
+		}
+		mcpserver.RequireAuth(deps, paths.ResourceMD)(mcpserver.Handler(deps)).ServeHTTP(c.Writer, c.Request)
+	}
 
-	endpoint := r.Group(cfg.Path)
+	endpoint := r.Group(mcpPath)
 	// 处理链顺序固定：先鉴权（guard），再交给 MCP 协议处理器。
 	// GET 用于 SSE 流，POST 用于请求，DELETE 用于终止会话。
-	final := gin.WrapH(guard(mcpHandler))
-	endpoint.GET("", final)
-	endpoint.POST("", final)
-	endpoint.DELETE("", final)
+	endpoint.GET("", mcpFinal)
+	endpoint.POST("", mcpFinal)
+	endpoint.DELETE("", mcpFinal)
+}
+
+// mcpRequestBaseURL 决定本次请求的对外基址。
+//
+// 优先使用显式配置；未配置时按反向代理透传的头推导——nginx 已经为
+// /mcp 与 /oauth/ 设置 X-Forwarded-Host 与 X-Forwarded-Proto，因此
+// 同一镜像部署到任何域名都能回报正确的 metadata。
+func mcpRequestBaseURL(configured string, r *http.Request) string {
+	if base := strings.TrimRight(strings.TrimSpace(configured), "/"); base != "" {
+		return base
+	}
+	host := strings.TrimSpace(r.Header.Get("X-Forwarded-Host"))
+	if host == "" {
+		host = strings.TrimSpace(r.Host)
+	} else if i := strings.Index(host, ","); i >= 0 {
+		// 多级代理会给出逗号分隔列表，取第一跳。
+		host = strings.TrimSpace(host[:i])
+	}
+	if host == "" {
+		return "http://localhost:8080"
+	}
+	proto := strings.ToLower(strings.TrimSpace(r.Header.Get("X-Forwarded-Proto")))
+	if i := strings.Index(proto, ","); i >= 0 {
+		proto = strings.TrimSpace(proto[:i])
+	}
+	if proto != "https" && proto != "http" {
+		proto = "http"
+		if r.TLS != nil {
+			proto = "https"
+		}
+	}
+	return proto + "://" + host
 }
 
 // mcpSessionResolver 用平台会话 Cookie 还原用户，复用既有登录态。
