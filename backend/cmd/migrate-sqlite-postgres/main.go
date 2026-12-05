@@ -414,6 +414,10 @@ func migrations() []tableMigration {
 		migrateTable[model.MCPConnectionGrant]("mcp_connection_grants"),
 		migrateTable[model.MCPToolExecution]("mcp_tool_executions"),
 		migrateTable[model.MCPStorageUsage]("mcp_storage_usages"),
+		// MCP 服务端（对外）的 OAuth 2.1 数据，与上面的 MCP 客户端配置无关。
+		migrateTable[model.MCPOAuthClient]("mcp_oauth_clients"),
+		migrateTable[model.MCPOAuthAuthorizationCode]("mcp_oauth_authorization_codes"),
+		migrateTable[model.MCPOAuthToken]("mcp_oauth_tokens"),
 		migrateTable[model.ModelPricing]("model_pricings"),
 		migrateTable[model.CreditAccount]("credit_accounts"),
 		migrateTable[model.CreditLedgerEntry]("credit_ledger_entries"),
