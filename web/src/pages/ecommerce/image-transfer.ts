@@ -1,5 +1,5 @@
 import { getActiveUserScope } from "@/lib/user-scope";
-import { importResourceFromUrl, refreshResource, resourceFileUrl, uploadResourceFile, type RemoteResource } from "@/services/api/resources";
+import { importResourceFromUrl, isUploadRateLimited, refreshResource, resourceFileUrl, uploadRateLimitWaitMs, uploadResourceFile, type RemoteResource } from "@/services/api/resources";
 import type { EcommerceReference, EcommerceReferenceRole } from "@/services/api/ecommerce";
 
 export const COMMERCE_IMAGE_RESOURCE_DND_TYPE = "application/x-yingce-image-resource";
@@ -7,6 +7,14 @@ export const COMMERCE_IMAGE_ACCEPT = "image/png,image/jpeg,image/webp,image/gif,
 const maxImageBytes = 30 * 1024 * 1024;
 const imageMime = /^image\/(?:png|jpeg|webp|gif|avif|bmp)$/i;
 const extensionMimes: Record<string, string> = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", webp: "image/webp", gif: "image/gif", avif: "image/avif", bmp: "image/bmp" };
+
+// 上传接口按「用户 × 分钟」限流（默认额度见运行策略 resourceUploadPerMinute）。
+// 一次多选十几张就会打满窗口，此时服务端返回 429 和 Retry-After；
+// 对这类失败必须排队等窗口重开再续传，否则剩余文件会被逐个打成同样的报错。
+const RATE_LIMIT_MAX_WAITS = 3;
+const RATE_LIMIT_MAX_WAIT_MS = 65_000;
+
+const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 export type CommerceImageTransfer = { files: File[]; resourceId?: string; name?: string; url?: string };
 
@@ -100,6 +108,32 @@ function sameOriginResourceId(url: string) {
     }
 }
 
+/**
+ * 单张商品图上传，命中频控时按 Retry-After 排队续传。
+ * 每次多选都会把「用户 × 分钟」的额度打满，服务端返回 429 是预期内的正常路径，
+ * 不能当成文件本身失败——按窗口等待后同一张图继续上传，用户才不需要手工重来。
+ */
+async function uploadCommerceImage(
+    file: File,
+    index: number,
+    total: number,
+    onProgress: ((message: string) => void) | undefined,
+    assertScope: () => void,
+): Promise<RemoteResource> {
+    for (let wait = 0; ; wait += 1) {
+        try {
+            return await uploadResourceFile(file, "image", { fileName: file.name }, (loaded, size) => onProgress?.(`正在上传 ${index + 1}/${total} · ${size ? Math.round((loaded / size) * 100) : 0}%`));
+        } catch (error) {
+            assertScope();
+            if (!isUploadRateLimited(error) || wait >= RATE_LIMIT_MAX_WAITS) throw error;
+            const delay = Math.min(RATE_LIMIT_MAX_WAIT_MS, uploadRateLimitWaitMs(error) + 250);
+            onProgress?.(`上传排队中 ${index + 1}/${total} · 约 ${Math.ceil(delay / 1000)} 秒后自动继续`);
+            await sleep(delay);
+            assertScope();
+        }
+    }
+}
+
 export async function importCommerceImageTransfer(
     source: CommerceImageTransfer,
     role: EcommerceReferenceRole = "primary",
@@ -139,11 +173,23 @@ export async function importCommerceImageTransfer(
             try {
                 const file = normalizeCommerceImageFile(original);
                 options.onProgress?.(`正在上传 ${index + 1}/${files.length} · ${file.name}`);
-                const resource = await uploadResourceFile(file, "image", { fileName: file.name }, (loaded, total) => options.onProgress?.(`正在上传 ${index + 1}/${files.length} · ${total ? Math.round((loaded / total) * 100) : 0}%`));
+                const resource = await uploadCommerceImage(file, index, files.length, options.onProgress, assertScope);
                 add(resource, file.name);
             } catch (error) {
                 assertScope();
-                errors.push(error instanceof Error ? error.message : `“${original.name}”上传失败`);
+                const message = error instanceof Error ? error.message : `“${original.name}”上传失败`;
+                // 同一个频控文案只报一次：多张连续失败时不该在界面上堆出一排同样的话。
+                if (!errors.includes(message)) errors.push(message);
+                // 频控排队多次仍被拦下，说明本分钟的额度已经用尽，继续打只会把窗口再推满。
+                // 已完成的图片保留在 references 里，剩下的交给调用方的「重试上传」。
+                if (isUploadRateLimited(error)) {
+                    const remaining = files.length - index - 1;
+                    if (remaining > 0) {
+                        const note = `请求过于频繁，剩余 ${remaining} 张未上传，请稍后重试`;
+                        if (!errors.includes(note)) errors.push(note);
+                    }
+                    break;
+                }
             }
         }
         return { references, errors };

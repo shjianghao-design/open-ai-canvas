@@ -1046,7 +1046,7 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
                         setComposerTextOverride(null);
                         message.success(`已添加 ${result.references.length} 张商品图片`);
                     }
-                    if (result.errors.length) throw new Error(result.errors.join("；"));
+                    if (result.errors.length) throw new Error([...new Set(result.errors)].join("；"));
                 } finally {
                     queue.pending -= 1;
                     if (isCurrent(owner) && imageImportQueue.current === queue) {
@@ -1091,7 +1091,7 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
                 draftRef.current = next;
                 setDraft(next);
             }
-            if (result.errors.length) throw new Error(result.errors.join("；"));
+            if (result.errors.length) throw new Error([...new Set(result.errors)].join("；"));
         } finally {
             if (isCurrent(owner)) {
                 uploadLock.current = false;

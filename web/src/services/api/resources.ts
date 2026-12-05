@@ -102,13 +102,36 @@ export class ResourceUploadError extends Error {
     readonly status?: number;
     /** true 表示重试不会自愈，调用方不得降级为本地暂存。 */
     readonly permanent: boolean;
+    /** 服务端 Retry-After 折算的等待时长；频控命中时用于让调用方排队重试。 */
+    readonly retryAfterMs?: number;
 
-    constructor(message: string, options: { status?: number; permanent: boolean; cause?: unknown }) {
+    constructor(message: string, options: { status?: number; permanent: boolean; retryAfterMs?: number; cause?: unknown }) {
         super(message, options.cause === undefined ? undefined : { cause: options.cause });
         this.name = "ResourceUploadError";
         this.status = options.status;
         this.permanent = options.permanent;
+        this.retryAfterMs = options.retryAfterMs;
     }
+}
+
+/**
+ * 上传被频控拦截（HTTP 429）。这类失败不代表文件有问题，等一个窗口再传即可，
+ * 调用方必须排队重试而不是把它当成逐文件失败，否则一次多选就会刷出一串相同报错。
+ */
+export function isUploadRateLimited(error: unknown): boolean {
+    return error instanceof ResourceUploadError ? error.status === 429 : error instanceof ApiError ? error.status === 429 : false;
+}
+
+/**
+ * 估算重试等待时长：优先用 Retry-After，其次从“请在 N 秒后重试”文案里取秒数。
+ * 两者都缺失时给一个保守的窗口值，避免把剩余文件立刻再打一遍、把计数继续推满。
+ */
+export function uploadRateLimitWaitMs(error: unknown, fallbackMs = 5_000): number {
+    if (error instanceof ResourceUploadError && typeof error.retryAfterMs === "number") return Math.max(0, error.retryAfterMs);
+    if (error instanceof ApiError && typeof error.retryAfterMs === "number") return Math.max(0, error.retryAfterMs);
+    const message = error instanceof Error ? error.message : "";
+    const seconds = Number(message.match(/请在\s*(\d+)\s*秒后重试/)?.[1]);
+    return Number.isFinite(seconds) && seconds > 0 ? seconds * 1000 : fallbackMs;
 }
 
 const resourceCache = new Map<string, RemoteResource>();
@@ -601,7 +624,7 @@ function normalizeUploadError(error: unknown): ResourceUploadError {
             return new ResourceUploadError("文件过大，请使用小于 50MB 的文件或稍后重试", { status, permanent: true, cause: error });
         }
         if (status === 413) return new ResourceUploadError("文件过大，无法上传", { status, permanent: true, cause: error });
-        return new ResourceUploadError(error.message || "上传失败", { status, permanent, cause: error });
+        return new ResourceUploadError(error.message || "上传失败", { status, permanent, retryAfterMs: error.retryAfterMs, cause: error });
     }
     return new ResourceUploadError(error instanceof Error ? error.message : "上传失败", { permanent: false, cause: error });
 }
