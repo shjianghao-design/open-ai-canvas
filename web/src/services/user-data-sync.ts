@@ -1682,6 +1682,12 @@ async function saveRemoteUserDataBatch(uploaded: Map<string, string>, options: {
         }
     }
     const errors: unknown[] = dirtyProjects.length ? [] : [...failedAssets.values()];
+    // canvas_media_assets_pending 的恢复分支会 continue 重跑同一张画布。
+    // 当画布在云端已不存在（本地残留副本）时，重绑素材永远修不好这次拒绝，
+    // continue 就变成每秒一轮的原地热循环：每轮重传同一批媒体 + 一次被拒的 PATCH，
+    // 把该账号「用户 × 分钟」的上传额度吃满，其它页面（如电商素材上传）随即 429。
+    // 因此每次同步对同一张画布的媒体恢复设上限，超过就按普通失败交给外层退避重试。
+    const mediaRecoveryAttempts = new Map<string, number>();
     for (const source of dirtyProjects) {
         const keysToUpload = collectLocalMediaKeys(source);
         const total = keysToUpload.length;
@@ -1840,6 +1846,11 @@ async function saveRemoteUserDataBatch(uploaded: Map<string, string>, options: {
                         canvasEditLeases.invalidate(source.id, new Set(rejected.request.editProofs?.map((proof) => proof.nodeId)));
                     }
                     if (error.rejection.reason === "canvas_media_assets_pending") {
+                        // 每次同步最多恢复两轮：第二轮仍被拒说明素材与画布的对应关系
+                        // 已经修不回来（例如画布在云端已删除），继续重跑只会空耗上传额度。
+                        const recovery = mediaRecoveryAttempts.get(source.id) ?? 0;
+                        if (recovery >= 2) throw error;
+                        mediaRecoveryAttempts.set(source.id, recovery + 1);
                         const assets = await loadReferencedAssets(collectAssetIds(source), true);
                         requireCurrentSession();
                         rebindInconsistentCanvasAssets(assets, new Set([source.id]));
