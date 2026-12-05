@@ -152,9 +152,9 @@ func (t *MCPToolset) ModelList() (any, error) {
 // CanvasApplyOpsInput 是 MCP 层的画布写操作入参。
 // 字段刻意保守：不含任意 metadata、不含媒体 URL、不含删除。
 type CanvasApplyOpsInput struct {
-	CanvasID     string                  `json:"canvasId"`
-	SnapshotHash string                  `json:"snapshotHash"`
-	Ops          []MCPCanvasOperation    `json:"ops"`
+	CanvasID     string               `json:"canvasId"`
+	SnapshotHash string               `json:"snapshotHash"`
+	Ops          []MCPCanvasOperation `json:"ops"`
 }
 
 // MCPCanvasOperation 描述单个节点/连线操作，与站内 Agent 契约一致。
@@ -243,11 +243,11 @@ type MediaDraftInput struct {
 
 // MediaDraftResult 描述草稿创建结果。
 type MediaDraftResult struct {
-	RunID        string   `json:"runId"`
-	NodeID       string   `json:"nodeId"`
-	QuoteSummary string   `json:"quoteSummary"`
-	NextStep     string   `json:"nextStep"`
-	SubmissionID string   `json:"submissionId,omitempty"`
+	RunID        string `json:"runId"`
+	NodeID       string `json:"nodeId"`
+	QuoteSummary string `json:"quoteSummary"`
+	NextStep     string `json:"nextStep"`
+	SubmissionID string `json:"submissionId,omitempty"`
 }
 
 // MediaDraft 创建"待审批"的生成草稿。
@@ -318,6 +318,7 @@ func (s *Service) MCPUserCanvasList(userID string) ([]map[string]any, error) {
 
 // 确保 model 包被引用（节点常量可能在其他构建标签下用到）。
 var _ = model.MCPScopeRead
+
 // sanitizeCanvasError 把底层持久化错误收敛为面向宿主的可读原因。
 //
 // 直接把 gorm.ErrRecordNotFound 之类透出去会泄露内部实现细节，

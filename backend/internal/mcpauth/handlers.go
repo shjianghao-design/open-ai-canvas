@@ -15,12 +15,13 @@ import (
 // Handlers 暴露 MCP 授权服务器全部公开端点。
 //
 // 端点契约（对齐 MCP 授权规范 + RFC 9728/7591/7009/8414）：
-//   GET  /.well-known/oauth-protected-resource[/<path>]   资源元数据
-//   GET  /.well-known/oauth-authorization-server[/<issuer path>] 授权服务器元数据
-//   POST /oauth/register    动态客户端注册
-//   GET  /oauth/authorize   授权端点（需已登录）
-//   POST /oauth/token       令牌端点
-//   POST /oauth/revoke      令牌撤销
+//
+//	GET  /.well-known/oauth-protected-resource[/<path>]   资源元数据
+//	GET  /.well-known/oauth-authorization-server[/<issuer path>] 授权服务器元数据
+//	POST /oauth/register    动态客户端注册
+//	GET  /oauth/authorize   授权端点（需已登录）
+//	POST /oauth/token       令牌端点
+//	POST /oauth/revoke      令牌撤销
 type Handlers struct {
 	store *Store
 	// issuer 是授权服务器标识，形如 https://host/oauth（无尾斜杠）。
@@ -111,16 +112,16 @@ func (h *Handlers) ProtectedResourceMetadata(w http.ResponseWriter, r *http.Requ
 // AuthorizationServerMetadata 输出 RFC 8414 元数据。
 func (h *Handlers) AuthorizationServerMetadata(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
-		"issuer":                                h.issuer,
-		"authorization_endpoint":                h.issuer + "/authorize",
-		"token_endpoint":                        h.issuer + "/token",
-		"registration_endpoint":                 h.issuer + "/register",
-		"revocation_endpoint":                   h.issuer + "/revoke",
-		"scopes_supported":                      model.MCPScopes(),
-		"response_types_supported":              []string{"code"},
-		"grant_types_supported":                 []string{"authorization_code", "refresh_token"},
-		"code_challenge_methods_supported":      []string{"S256"},
-		"token_endpoint_auth_methods_supported": []string{"none"},
+		"issuer":                                     h.issuer,
+		"authorization_endpoint":                     h.issuer + "/authorize",
+		"token_endpoint":                             h.issuer + "/token",
+		"registration_endpoint":                      h.issuer + "/register",
+		"revocation_endpoint":                        h.issuer + "/revoke",
+		"scopes_supported":                           model.MCPScopes(),
+		"response_types_supported":                   []string{"code"},
+		"grant_types_supported":                      []string{"authorization_code", "refresh_token"},
+		"code_challenge_methods_supported":           []string{"S256"},
+		"token_endpoint_auth_methods_supported":      []string{"none"},
 		"revocation_endpoint_auth_methods_supported": []string{"none"},
 		// 便于宿主判断该服务器不需要 client_secret。
 		"service_documentation": h.publicBaseURL + "/docs/mcp",

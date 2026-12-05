@@ -139,6 +139,7 @@ func mcpSessionResolver(svc *app.Service) mcpauth.SessionResolver {
 func mcpLoginURL(returnTo string) string {
 	return "/login?redirect=" + urlQueryEscape(returnTo)
 }
+
 // urlQueryEscape 避免在 handler 包再引一份 net/url 造成命名冲突。
 func urlQueryEscape(value string) string {
 	return url.QueryEscape(value)

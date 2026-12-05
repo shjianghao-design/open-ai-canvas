@@ -42,8 +42,8 @@ type canvasGetStateInput struct {
 type canvasListNodeTypesInput struct{}
 
 type canvasApplyOpsInput struct {
-	CanvasID     string                  `json:"canvasId" jsonschema:"目标画布ID"`
-	SnapshotHash string                  `json:"snapshotHash" jsonschema:"必须原样回传 canvas_get_state 返回的 snapshotHash，用于并发校验"`
+	CanvasID     string                   `json:"canvasId" jsonschema:"目标画布ID"`
+	SnapshotHash string                   `json:"snapshotHash" jsonschema:"必须原样回传 canvas_get_state 返回的 snapshotHash，用于并发校验"`
 	Ops          []app.MCPCanvasOperation `json:"ops" jsonschema:"节点/连线操作，1-20项。add_node 需 nodeType；update_node 至少需 title 或 content；connect_nodes 需 fromNodeId 与 toNodeId"`
 }
 
