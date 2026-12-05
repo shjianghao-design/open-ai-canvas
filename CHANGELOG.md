@@ -1,3 +1,29 @@
+## v1.8.7.2-mc-r9
+
+修复 MCP 开关语义并固化 mc 栈配置，消除"服务器本地修改被在线更新覆盖"的隐患。
+
+### MCP 开关改为 CANVAS_MCP_DISABLED
+
+`mcpEnabled` 从"默认关闭、CANVAS_MCP_ENABLED=true 才开"改为"默认开启、
+CANVAS_MCP_DISABLED=true 才关"。原因：部署侧 .env 或旧版 compose 里遗留的
+`CANVAS_MCP_ENABLED=false` 会在镜像升级后把 MCP 静默关掉——r7 上线后
+`/mcp` 一直 404 的根因就是这个组合（旧变量 + 新镜像）。
+
+- 应急关闭方式变为：`CANVAS_MCP_DISABLED=true`
+- `CANVAS_MCP_PUBLIC_BASE_URL` 留空时按 nginx 透传的
+  X-Forwarded-Host/Proto 推导 issuer 与 resource，换域名不必改 .env
+
+### docker-compose.mc.yml 补 MCP 变量
+
+mc 栈（mc-v1 项目）的 backend 环境变量补 `CANVAS_MCP_ENABLED` /
+`CANVAS_MCP_PUBLIC_BASE_URL`，与生产服务器手工修改对齐，在线更新不再回退该配置。
+
+### 数据库迁移
+
+MCP OAuth 三张表（mcp_oauth_clients / mcp_oauth_authorization_codes /
+mcp_oauth_tokens）已在 r9 之前的迁移清单提交（5e93aed2b）中进入
+cmd/migrate-sqlite-postgres；部署时迁移工具会自动建表，无需手工 SQL。
+
 ## v1.8.7.2-mc-r8
 
 MCP 服务端改为开箱可用：默认开启，且对外基址不再依赖服务器上的环境变量。
