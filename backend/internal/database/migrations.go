@@ -18,7 +18,7 @@ import (
 //
 // 122 = 上游 1.8.7.2 主线 110 + 多商户 12 个迁移（111-122）。
 // 多商户功能最初占用 75-86，与上游 1.8.7.2 的 75-86 撞号；合并后统一顺延到 111 之后。
-const CurrentSchemaVersion int64 = 122
+const CurrentSchemaVersion int64 = 124
 
 const baselineSchemaChecksum = "sha256:open-ai-canvas-schema-v1-20260830"
 const schemaMigrationAppliedAtIndexChecksum = "sha256:schema-migrations-applied-at-index-v2-20260830"
@@ -449,6 +449,18 @@ var schemaMigrations = []migration{
 	{version: 120, name: "merchant_agent_program", checksum: "sha256:merchant-agent-program-v120-20261102", apply: migrateMerchantAgent},
 	{version: 121, name: "merchant_site_domain_global", checksum: "sha256:merchant-site-domain-global-v121-20261102", apply: migrateMerchantSiteDomainGlobal},
 	{version: 122, name: "merchant_site_custom_domain", checksum: "sha256:merchant-site-custom-domain-v122-20261104", apply: migrateMerchantSiteCustomDomain},
+	// 123 属于未发布的模特库首版，已被 124 吸收为同一批上线内容。
+	// 否则先建表、后加列的两步演进会让任何一步失败都留下半成品表结构。
+	{version: 124, name: "portrait_library_assets", checksum: "sha256:portrait-library-assets-v124-20261210", apply: migratePortraitLibraryAssets},
+}
+
+// migratePortraitLibraryAssets 给模特库补上资产层：反推描述、衍生变体与谱系。
+//
+// 只加列不改旧数据。存量条目的 description 为空，表示还没做过反推；
+// prompt_variants_json 为空表示还没衍生过。origin 留空而不是回填成 import，
+// 因为无法区分存量条目里哪部分是导入包、哪部分是管理员逐张上传的，猜错会污染溯源。
+func migratePortraitLibraryAssets(tx *gorm.DB) error {
+	return tx.AutoMigrate(&model.PortraitLibraryItem{})
 }
 
 func migrateAPILogGenerationContent(tx *gorm.DB) error {

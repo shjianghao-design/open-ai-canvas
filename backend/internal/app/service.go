@@ -19,6 +19,7 @@ import (
 	"yingce/backend/internal/payment"
 	"yingce/backend/internal/platform"
 	"yingce/backend/internal/poselibrary"
+	"yingce/backend/internal/portraitlibrary"
 	"yingce/backend/internal/prompts"
 	"yingce/backend/internal/providercatalog"
 	"yingce/backend/internal/repository"
@@ -89,6 +90,7 @@ type Service struct {
 	canvasRealtime           *canvas.RealtimeHub
 	workbench                *workbench.Service
 	poseLibrary              *poselibrary.Service
+	portraitLibrary          *portraitlibrary.Service
 	inspirationFeed          *inspirations.Service
 	piRunnerMu               sync.Mutex
 	piRunnerWg               sync.WaitGroup
@@ -190,6 +192,7 @@ func newService(repo *repository.Repository, dataDir string) *Service {
 	service.canvasRealtime = canvasRealtime
 	service.workbench = workbench.New(service.repo, workbenchAdminGate{svc: service}, workbenchAdminGate{svc: service})
 	service.poseLibrary = poselibrary.New(service.repo, service.dataDir, poseLibraryAdminGate{svc: service})
+	service.portraitLibrary = portraitlibrary.New(service.repo, service.dataDir, portraitLibraryAdminGate{svc: service})
 	service.inspirationFeed = inspirations.New(service.repo, inspirationFeedAdminGate{svc: service}, service.inspirationFeedLock, service.runWorkerLoop)
 	service.platform = platform.New(service.repo, coordinator, platformHost{svc: service})
 	return service

@@ -291,10 +291,14 @@ func (s *Service) ecommerceChatJSON(ctx context.Context, cfg ecommerceProviderCo
 	if isAnthropic && system != "" {
 		payload["system"] = system
 	}
-	switch out.(type) {
-	case *[]ecommerceagent.Page, *[]ecommerceagent.Recommendation:
-	default:
-		payload["response_format"] = map[string]string{"type": "json_object"}
+	// Anthropic /v1/messages has no response_format field and rejects requests that carry it;
+	// json_object is only valid on OpenAI-compatible /chat/completions.
+	if !isAnthropic {
+		switch out.(type) {
+		case *[]ecommerceagent.Page, *[]ecommerceagent.Recommendation:
+		default:
+			payload["response_format"] = map[string]string{"type": "json_object"}
+		}
 	}
 	body, _ := json.Marshal(payload)
 	start := time.Now()

@@ -1,0 +1,806 @@
+/* 模特库弹窗。叠在模特图上的角标不随主题反色：证件式人像多为浅底，明暗主题下都用深色角标。 */
+.portrait-library-modal {
+    --portrait-ink: color-mix(in srgb, var(--color-neutral-900) 86%, transparent);
+    --portrait-paper: var(--color-neutral-0);
+    --portrait-radius-card: 14px;
+    --portrait-radius-media: 10px;
+    --portrait-side-width: 216px;
+}
+
+.portrait-library {
+    display: flex;
+    flex-direction: column;
+    height: min(860px, calc(100dvh - 48px));
+    min-height: 0;
+    color: var(--text-primary);
+}
+
+/* ---- 顶栏 ---- */
+.portrait-header {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+    padding: var(--space-4) 64px var(--space-4) var(--space-5);
+    border-bottom: 1px solid var(--border);
+}
+
+.portrait-header-icon {
+    display: grid;
+    flex: none;
+    width: 36px;
+    height: 36px;
+    place-items: center;
+    border-radius: 10px;
+    background: var(--control-selected-bg);
+    color: var(--control-selected-fg);
+}
+
+.portrait-header-title {
+    font-size: var(--fs-heading);
+    font-weight: 600;
+    line-height: 1.3;
+}
+
+.portrait-header-subtitle {
+    margin-top: 2px;
+    overflow: hidden;
+    color: var(--text-secondary);
+    font-size: var(--fs-caption);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.portrait-header-search {
+    flex: none;
+    width: min(300px, 40%);
+    margin-left: auto;
+}
+
+/* ---- 主体：左侧筛选 + 右侧网格 ---- */
+.portrait-layout {
+    display: grid;
+    flex: 1;
+    grid-template-columns: var(--portrait-side-width) minmax(0, 1fr);
+    min-height: 0;
+}
+
+.portrait-layout[data-empty] {
+    grid-template-columns: minmax(0, 1fr);
+}
+
+.portrait-side {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-5);
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: var(--space-4) var(--space-3);
+    border-right: 1px solid var(--border);
+}
+
+.portrait-side-group {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.portrait-side-label {
+    padding: 0 10px 6px;
+    color: var(--text-tertiary);
+    font-size: var(--fs-label);
+    font-weight: 500;
+    letter-spacing: 0.04em;
+}
+
+.portrait-side-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+    width: 100%;
+    min-width: 0;
+    height: 32px;
+    padding: 0 10px;
+    border: 0;
+    border-radius: var(--radius-md);
+    background: transparent;
+    color: var(--text-secondary);
+    font-size: var(--fs-ui);
+    text-align: left;
+    cursor: pointer;
+    transition:
+        background-color 0.15s ease,
+        color 0.15s ease;
+}
+
+.portrait-side-item:hover {
+    background: var(--surface-hover);
+    color: var(--text-primary);
+}
+
+.portrait-side-item[aria-pressed="true"] {
+    background: var(--control-selected-bg);
+    color: var(--control-selected-fg);
+    font-weight: 500;
+}
+
+.portrait-side-count {
+    flex: none;
+    color: var(--text-tertiary);
+    font-size: var(--fs-label);
+    font-variant-numeric: tabular-nums;
+}
+
+.portrait-side-item[aria-pressed="true"] .portrait-side-count {
+    color: inherit;
+    opacity: 0.7;
+}
+
+.portrait-main {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+}
+
+.portrait-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2) var(--space-3);
+    padding: var(--space-3) var(--space-5);
+}
+
+.portrait-toolbar-scope {
+    display: flex;
+    align-items: baseline;
+    gap: var(--space-2);
+    min-width: 0;
+    font-size: var(--fs-ui);
+    font-weight: 600;
+}
+
+.portrait-toolbar-count {
+    flex: none;
+    color: var(--text-tertiary);
+    font-size: var(--fs-caption);
+    font-weight: 400;
+    font-variant-numeric: tabular-nums;
+}
+
+.portrait-toolbar-reset {
+    flex: none;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: var(--text-secondary);
+    font-size: var(--fs-caption);
+    font-weight: 400;
+    text-decoration: underline;
+    text-underline-offset: 2px;
+    cursor: pointer;
+}
+
+.portrait-toolbar-reset:hover {
+    color: var(--text-primary);
+}
+
+.portrait-toolbar-angles {
+    max-width: 100%;
+    overflow-x: auto;
+}
+
+.portrait-body {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: 2px var(--space-5) var(--space-5);
+}
+
+.portrait-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(172px, 1fr));
+    gap: var(--space-3);
+    transition: opacity 0.2s ease;
+}
+
+.portrait-grid[data-refreshing] {
+    opacity: 0.55;
+}
+
+.portrait-grid-end {
+    display: flex;
+    justify-content: center;
+    min-height: 1px;
+    padding-top: var(--space-5);
+    color: var(--text-tertiary);
+    font-size: var(--fs-caption);
+}
+
+/* ---- 姿势卡片 ---- */
+.portrait-card {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    min-width: 0;
+    padding: 6px;
+    border: 1px solid transparent;
+    border-radius: var(--portrait-radius-card);
+    background: var(--library-surface);
+    transition:
+        background-color 0.15s ease,
+        border-color 0.15s ease;
+}
+
+.portrait-card:hover,
+.portrait-card:focus-within {
+    background: var(--library-surface-hover);
+}
+
+.portrait-card[data-selected] {
+    border-color: var(--library-selected-stroke);
+    background: var(--library-surface-hover);
+}
+
+.portrait-card-media {
+    position: relative;
+    aspect-ratio: 3 / 4;
+    overflow: hidden;
+    border-radius: var(--portrait-radius-media);
+    background: var(--library-cover-surface);
+}
+
+.portrait-card-hit {
+    position: absolute;
+    inset: 0;
+    display: block;
+    padding: 0;
+    border: 0;
+    border-radius: inherit;
+    background: transparent;
+    cursor: pointer;
+}
+
+.portrait-card-code,
+.portrait-card-check,
+.portrait-card-zoom {
+    z-index: 1;
+}
+
+.portrait-card-code {
+    position: absolute;
+    top: 8px;
+    left: 8px;
+    padding: 0 7px;
+    border-radius: 999px;
+    background: var(--portrait-ink);
+    color: var(--portrait-paper);
+    font-size: var(--fs-label);
+    font-weight: 600;
+    line-height: 18px;
+    font-variant-numeric: tabular-nums;
+    pointer-events: none;
+}
+
+.portrait-card-check {
+    position: absolute;
+    top: 8px;
+    right: 8px;
+    display: grid;
+    width: 22px;
+    height: 22px;
+    place-items: center;
+    border: 1.5px solid var(--portrait-ink);
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--portrait-paper) 84%, transparent);
+    color: transparent;
+    opacity: 0;
+    pointer-events: none;
+    transition:
+        opacity 0.15s ease,
+        background-color 0.15s ease;
+}
+
+.portrait-card:hover .portrait-card-check,
+.portrait-card:focus-within .portrait-card-check,
+.portrait-card[data-selected] .portrait-card-check {
+    opacity: 1;
+}
+
+.portrait-card[data-selected] .portrait-card-check {
+    border-color: transparent;
+    background: var(--portrait-ink);
+    color: var(--portrait-paper);
+}
+
+.portrait-card-zoom {
+    position: absolute;
+    right: 8px;
+    bottom: 8px;
+    display: grid;
+    width: 28px;
+    height: 28px;
+    place-items: center;
+    border: 0;
+    border-radius: var(--radius-md);
+    background: var(--portrait-ink);
+    color: var(--portrait-paper);
+    opacity: 0;
+    cursor: pointer;
+    transition: opacity 0.15s ease;
+}
+
+.portrait-card:hover .portrait-card-zoom,
+.portrait-card:focus-within .portrait-card-zoom {
+    opacity: 1;
+}
+
+.portrait-card-info {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    min-width: 0;
+    padding: 0 4px;
+}
+
+.portrait-card-name {
+    overflow: hidden;
+    font-size: var(--fs-ui);
+    font-weight: 600;
+    line-height: 1.35;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.portrait-card-meta {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+    min-width: 0;
+    color: var(--text-secondary);
+    font-size: var(--fs-caption);
+}
+
+.portrait-card-angle {
+    flex: none;
+    color: var(--text-tertiary);
+}
+
+.portrait-card-angles {
+    display: grid;
+    grid-auto-columns: minmax(0, 1fr);
+    grid-auto-flow: column;
+    gap: 4px;
+    padding: 0 2px 2px;
+}
+
+/* 视角缩略图不用透明度区分状态：浅底线稿叠在暗色卡片上会发灰，改用描边。 */
+.portrait-card-angle-thumb {
+    position: relative;
+    aspect-ratio: 3 / 4;
+    overflow: hidden;
+    padding: 0;
+    border: 0;
+    border-radius: 5px;
+    background: var(--library-cover-surface);
+    box-shadow: inset 0 0 0 1px var(--border);
+    cursor: pointer;
+    transition: box-shadow 0.15s ease;
+}
+
+.portrait-card-angle-thumb:hover {
+    box-shadow: 0 0 0 1px var(--text-tertiary);
+}
+
+/* 选中视角用带间隙的双圈：浅底缩略图在明暗卡片上都能看出当前项。 */
+.portrait-card-angle-thumb[aria-pressed="true"] {
+    box-shadow:
+        0 0 0 2px var(--library-surface-hover),
+        0 0 0 3.5px var(--text-primary);
+}
+
+.portrait-card-angle-thumb[data-picked]::after {
+    content: "";
+    position: absolute;
+    right: 3px;
+    bottom: 3px;
+    width: 6px;
+    height: 6px;
+    border: 1px solid var(--portrait-paper);
+    border-radius: 999px;
+    background: var(--portrait-ink);
+}
+
+.portrait-card.is-skeleton {
+    pointer-events: none;
+}
+
+.portrait-skeleton-line {
+    display: block;
+    height: 12px;
+    border-radius: 4px;
+    background: var(--skeleton-surface);
+}
+
+.portrait-skeleton-line.is-sm {
+    height: 10px;
+}
+
+/* ---- 图片加载：扫光骨架 → 淡入；失败给占位图标 ---- */
+.portrait-image {
+    position: relative;
+    /* 自成层叠上下文：内部 img 的 z-index 不会盖过卡片上的编号、勾选和放大按钮。 */
+    isolation: isolate;
+    display: block;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background: var(--library-cover-surface);
+}
+
+.portrait-image::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: 2;
+    display: none;
+    background: linear-gradient(100deg, transparent 20%, color-mix(in srgb, var(--foreground) 7%, transparent) 50%, transparent 80%);
+    transform: translateX(-100%);
+    animation: portrait-image-shimmer 1.4s ease-in-out infinite;
+}
+
+.portrait-image[data-state="loading"]::before {
+    display: block;
+}
+
+.portrait-image img {
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    opacity: 0;
+    transition: opacity 0.28s ease;
+}
+
+.portrait-image[data-state="loaded"] img {
+    opacity: 1;
+}
+
+.portrait-image img.portrait-image-placeholder {
+    z-index: 0;
+    filter: blur(8px);
+    opacity: 1;
+    transform: scale(1.04);
+}
+
+.portrait-image[data-state="loaded"] img.portrait-image-placeholder {
+    opacity: 0;
+    transition-delay: 0.28s;
+}
+
+.portrait-image-fallback {
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    display: grid;
+    place-items: center;
+    color: var(--text-tertiary);
+}
+
+@keyframes portrait-image-shimmer {
+    to {
+        transform: translateX(100%);
+    }
+}
+
+/* ---- 底部已选托盘 ---- */
+.portrait-dock {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+    padding: var(--space-3) var(--space-5);
+    border-top: 1px solid var(--border);
+}
+
+.portrait-dock-tray {
+    display: flex;
+    flex: 1;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    min-height: 48px;
+    overflow-x: auto;
+    scrollbar-width: thin;
+}
+
+.portrait-dock-item {
+    position: relative;
+    flex: none;
+    width: 36px;
+    height: 48px;
+    overflow: hidden;
+    padding: 0;
+    border: 0;
+    border-radius: 6px;
+    background: var(--library-cover-surface);
+    cursor: pointer;
+}
+
+.portrait-dock-remove {
+    position: absolute;
+    top: 2px;
+    right: 2px;
+    z-index: 3;
+    display: grid;
+    width: 16px;
+    height: 16px;
+    place-items: center;
+    border-radius: 999px;
+    background: var(--portrait-ink);
+    color: var(--portrait-paper);
+    opacity: 0;
+    transition: opacity 0.15s ease;
+}
+
+.portrait-dock-item:hover .portrait-dock-remove,
+.portrait-dock-item:focus-visible .portrait-dock-remove {
+    opacity: 1;
+}
+
+.portrait-dock-hint {
+    color: var(--text-tertiary);
+    font-size: var(--fs-caption);
+}
+
+.portrait-dock-count {
+    flex: none;
+    color: var(--text-secondary);
+    font-size: var(--fs-caption);
+    font-variant-numeric: tabular-nums;
+}
+
+.portrait-dock-count strong {
+    color: var(--text-primary);
+    font-weight: 600;
+}
+
+/* ---- 大图预览 ---- */
+.portrait-preview {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 280px;
+    height: min(760px, calc(100dvh - 64px));
+    color: var(--text-primary);
+}
+
+.portrait-preview-stage {
+    min-height: 0;
+    padding: var(--space-5);
+    background: var(--library-cover-surface);
+}
+
+.portrait-preview-stage .portrait-image {
+    border-radius: var(--portrait-radius-media);
+}
+
+.portrait-preview-panel {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-5);
+    min-height: 0;
+    overflow-y: auto;
+    padding: var(--space-6) var(--space-5) var(--space-5);
+    border-left: 1px solid var(--border);
+}
+
+.portrait-preview-code {
+    display: inline-block;
+    margin-bottom: var(--space-2);
+    padding: 0 7px;
+    border-radius: 999px;
+    background: var(--control-selected-bg);
+    color: var(--control-selected-fg);
+    font-size: var(--fs-label);
+    font-weight: 600;
+    line-height: 18px;
+}
+
+.portrait-preview-title {
+    padding-right: 32px;
+    font-size: 18px;
+    font-weight: 600;
+    line-height: 1.35;
+}
+
+.portrait-preview-meta {
+    margin-top: 4px;
+    color: var(--text-secondary);
+    font-size: var(--fs-caption);
+}
+
+.portrait-preview-label {
+    margin-bottom: var(--space-2);
+    color: var(--text-tertiary);
+    font-size: var(--fs-label);
+    font-weight: 500;
+    letter-spacing: 0.04em;
+}
+
+.portrait-preview-angles {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: var(--space-2);
+}
+
+.portrait-preview-angle {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 4px;
+    border: 1px solid transparent;
+    border-radius: var(--radius-md);
+    background: transparent;
+    color: var(--text-secondary);
+    font-size: var(--fs-label);
+    cursor: pointer;
+}
+
+.portrait-preview-angle .portrait-image {
+    aspect-ratio: 3 / 4;
+    height: auto;
+    border-radius: 6px;
+}
+
+.portrait-preview-angle:hover {
+    background: var(--surface-hover);
+    color: var(--text-primary);
+}
+
+.portrait-preview-angle[aria-pressed="true"] {
+    border-color: var(--control-selected-border);
+    background: var(--control-selected-bg);
+    color: var(--control-selected-fg);
+}
+
+.portrait-preview-angle[data-picked]::after {
+    content: "";
+    position: absolute;
+    top: 8px;
+    right: 8px;
+    z-index: 3;
+    width: 8px;
+    height: 8px;
+    border: 1.5px solid var(--portrait-paper);
+    border-radius: 999px;
+    background: var(--portrait-ink);
+}
+
+.portrait-preview-actions {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    margin-top: auto;
+}
+
+/* ---- 焦点 ---- */
+.portrait-side-item:focus-visible,
+.portrait-card-zoom:focus-visible,
+.portrait-card-angle-thumb:focus-visible,
+.portrait-dock-item:focus-visible,
+.portrait-preview-angle:focus-visible,
+.portrait-toolbar-reset:focus-visible {
+    outline: var(--focus-ring-width) solid var(--ring);
+    outline-offset: 2px;
+}
+
+.portrait-card-hit:focus-visible {
+    outline: var(--focus-ring-width) solid var(--ring);
+    outline-offset: -2px;
+}
+
+/* ---- 窄屏：筛选改为横向滚动胶囊 ---- */
+@media (max-width: 760px) {
+    .portrait-header {
+        flex-wrap: wrap;
+        padding: var(--space-3) 56px var(--space-3) var(--space-4);
+    }
+
+    .portrait-header-subtitle {
+        white-space: normal;
+    }
+
+    .portrait-header-search {
+        width: 100%;
+        margin-left: 0;
+    }
+
+    .portrait-layout {
+        grid-template-columns: minmax(0, 1fr);
+        grid-template-rows: auto minmax(0, 1fr);
+    }
+
+    .portrait-side {
+        gap: 6px;
+        overflow: visible;
+        padding: var(--space-2) var(--space-4);
+        border-right: 0;
+        border-bottom: 1px solid var(--border);
+    }
+
+    .portrait-side-group {
+        flex-direction: row;
+        gap: 6px;
+        overflow-x: auto;
+        scrollbar-width: none;
+    }
+
+    .portrait-side-label {
+        display: none;
+    }
+
+    .portrait-side-item {
+        flex: none;
+        width: auto;
+        height: 30px;
+        border-radius: 999px;
+        background: var(--library-surface);
+    }
+
+    .portrait-toolbar,
+    .portrait-body,
+    .portrait-dock {
+        padding-left: var(--space-4);
+        padding-right: var(--space-4);
+    }
+
+    .portrait-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: var(--space-2);
+    }
+
+    .portrait-dock-count {
+        display: none;
+    }
+
+    .portrait-preview {
+        grid-template-columns: minmax(0, 1fr);
+        grid-template-rows: minmax(0, 1fr) auto;
+        height: calc(100dvh - 48px);
+    }
+
+    .portrait-preview-panel {
+        gap: var(--space-3);
+        padding: var(--space-4);
+        border-top: 1px solid var(--border);
+        border-left: 0;
+    }
+
+    .portrait-preview-angles {
+        grid-template-columns: repeat(5, minmax(0, 1fr));
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .portrait-image::before {
+        animation: none;
+        transform: none;
+        background: var(--skeleton-surface);
+    }
+
+    .portrait-image img,
+    .portrait-grid,
+    .portrait-card,
+    .portrait-card-check,
+    .portrait-card-zoom,
+    .portrait-card-angle-thumb,
+    .portrait-side-item,
+    .portrait-dock-remove {
+        transition: none;
+    }
+}

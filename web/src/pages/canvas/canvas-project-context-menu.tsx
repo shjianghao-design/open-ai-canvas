@@ -22,6 +22,7 @@ type CanvasProjectContextMenuProps = {
     onOpenAssets: (position: Position) => void;
     onOpenProjectCharacters: (position: Position) => void;
     onOpenPoseLibrary?: (position: Position) => void;
+    onOpenPortraitLibrary?: (position: Position) => void;
     onUndo: () => void;
     onRedo: () => void;
     onPaste: (position: Position) => void;
@@ -81,6 +82,7 @@ export function CanvasProjectContextMenu({ menu, node, screenToCanvas, ...props 
             onOpenAssets={() => props.onOpenAssets(menuPosition())}
             onOpenProjectCharacters={() => props.onOpenProjectCharacters(menuPosition())}
             onOpenPoseLibrary={props.onOpenPoseLibrary ? () => props.onOpenPoseLibrary?.(menuPosition()) : undefined}
+            onOpenPortraitLibrary={props.onOpenPortraitLibrary ? () => props.onOpenPortraitLibrary?.(menuPosition()) : undefined}
             onUndo={props.onUndo}
             onRedo={props.onRedo}
             onPaste={() => props.onPaste(menuPosition())}

@@ -32,6 +32,7 @@ export const addNodeMenuCommands: AddNodeMenuCommand[] = [
     { id: "upload", label: "上传文件", icon: <UploadCloud />, section: "resource", defaultOrder: 10, run: (ctx) => ctx.handlers.onUpload() },
     { id: "assets", label: "素材库", icon: <FolderOpen />, section: "resource", defaultOrder: 30, applicable: (ctx) => !ctx.isProjectLinked, run: (ctx) => ctx.handlers.onOpenMyAssets() },
     { id: "pose-library", label: "姿势库", icon: <PersonStanding />, section: "resource", defaultOrder: 35, applicable: (ctx) => Boolean(ctx.handlers.onOpenPoseLibrary), run: (ctx) => ctx.handlers.onOpenPoseLibrary?.() },
+    { id: "portrait-library", label: "模特库", icon: <UserRound />, section: "resource", defaultOrder: 36, applicable: (ctx) => Boolean(ctx.handlers.onOpenPortraitLibrary), run: (ctx) => ctx.handlers.onOpenPortraitLibrary?.() },
 ];
 
 registerAddNodeMenuCommands(addNodeMenuCommands);

@@ -170,6 +170,8 @@ func Models() []any {
 		&model.WorkbenchPreset{},
 		&model.PoseLibrarySource{},
 		&model.PoseLibraryItem{},
+		&model.PortraitLibrarySource{},
+		&model.PortraitLibraryItem{},
 		&model.InspirationFeedEntry{},
 		&model.CanvasShare{},
 		&model.PromptTemplate{},

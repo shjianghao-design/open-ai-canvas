@@ -50,6 +50,7 @@ import { canvasStoryboardToDramaSource } from "@/lib/canvas/drama-canvas-project
 import { CanvasProjectAssetModal } from "@/components/canvas/canvas-project-asset-modal";
 import { CanvasCharacterLibraryModal } from "@/components/canvas/canvas-character-library-modal";
 import { CanvasPoseLibraryModal } from "@/components/canvas/canvas-pose-library-modal";
+import { CanvasPortraitLibraryModal } from "@/components/canvas/canvas-portrait-library-modal";
 import { CanvasCharacterReferenceNodeContent } from "@/components/canvas/canvas-character-reference-node";
 import { CanvasCharacterReferenceModal } from "@/components/canvas/canvas-character-reference-modal";
 import { WorkspaceState } from "@/components/layout/workspace-state";
@@ -326,6 +327,8 @@ function CanvasViewportPage() {
     const [stylePickerOpen, setStylePickerOpen] = useState(false);
     // 姿势库：null 表示未打开，position 为右键菜单落点，缺省插到视口中心。
     const [poseLibraryRequest, setPoseLibraryRequest] = useState<{ position?: Position } | null>(null);
+    // 模特库：与姿势库同构，独立弹窗与落点。
+    const [portraitLibraryRequest, setPortraitLibraryRequest] = useState<{ position?: Position } | null>(null);
     const [infoNodeId, setInfoNodeId] = useState<string | null>(null);
     const [comparedImageIds, setComparedImageIds] = useState<string[] | null>(null);
     const [mediaVersionNodeId, setMediaVersionNodeId] = useState<string | null>(null);
@@ -859,6 +862,10 @@ function CanvasViewportPage() {
     }, []);
     const openPoseLibrary = useCallback((position?: Position) => {
         setPoseLibraryRequest({ position });
+        setContextMenu(null);
+    }, []);
+    const openPortraitLibrary = useCallback((position?: Position) => {
+        setPortraitLibraryRequest({ position });
         setContextMenu(null);
     }, []);
     const selectedCharacterImage = nodes.find((node) => selectedNodeIds.has(node.id) && node.type === CanvasNodeType.Image && resourceIdFromStorageKey(node.metadata?.storageKey));
@@ -2661,6 +2668,7 @@ function CanvasViewportPage() {
             onOpenMyAssets: () => openAssetsAtPosition(),
             onOpenProjectCharacters: () => openCharacterLibrary(),
             onOpenPoseLibrary: () => openPoseLibrary(),
+            onOpenPortraitLibrary: () => openPortraitLibrary(),
         },
     });
     const emptyStateKind = resolveCanvasEmptyStateKind({
@@ -3255,6 +3263,7 @@ function CanvasViewportPage() {
                                             }}
                                             onOpenProjectCharacters={() => openCharacterLibrary()}
                                             onOpenPoseLibrary={() => openPoseLibrary()}
+                                            onOpenPortraitLibrary={() => openPortraitLibrary()}
                                             compact={dramaCanvas}
                                         />
                                     ) : null}
@@ -3505,6 +3514,7 @@ function CanvasViewportPage() {
                                 onOpenAssets={openAssetsAtPosition}
                                 onOpenProjectCharacters={(position) => openCharacterLibrary(position)}
                                 onOpenPoseLibrary={(position) => openPoseLibrary(position)}
+                                onOpenPortraitLibrary={(position) => openPortraitLibrary(position)}
                                 onUndo={undoCanvas}
                                 onRedo={redoCanvas}
                                 onPaste={pasteAtPosition}
@@ -3893,6 +3903,7 @@ function CanvasViewportPage() {
                                 onClose={closeAssetPicker}
                             />
                             <CanvasPoseLibraryModal open={Boolean(poseLibraryRequest)} onClose={() => setPoseLibraryRequest(null)} onInsert={(payloads) => handleAssetsInsert(payloads, poseLibraryRequest?.position)} />
+                            <CanvasPortraitLibraryModal open={Boolean(portraitLibraryRequest)} onClose={() => setPortraitLibraryRequest(null)} onInsert={(payloads) => handleAssetsInsert(payloads, portraitLibraryRequest?.position)} />
                             <CanvasCharacterLibraryModal
                                 open={characterLibraryOpen}
                                 imageResourceId={resourceIdFromStorageKey(selectedCharacterImage?.metadata?.storageKey) || undefined}
