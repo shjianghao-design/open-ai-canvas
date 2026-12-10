@@ -449,8 +449,16 @@ var schemaMigrations = []migration{
 	{version: 120, name: "merchant_agent_program", checksum: "sha256:merchant-agent-program-v120-20261102", apply: migrateMerchantAgent},
 	{version: 121, name: "merchant_site_domain_global", checksum: "sha256:merchant-site-domain-global-v121-20261102", apply: migrateMerchantSiteDomainGlobal},
 	{version: 122, name: "merchant_site_custom_domain", checksum: "sha256:merchant-site-custom-domain-v122-20261104", apply: migrateMerchantSiteCustomDomain},
-	// 123 属于未发布的模特库首版，已被 124 吸收为同一批上线内容。
-	// 否则先建表、后加列的两步演进会让任何一步失败都留下半成品表结构。
+	// 123 是模特库基础层（来源署名 + 参考图条目），已于生产上线，checksum 必须与生产账本
+	// 逐字一致；改动它会让已升级的库在启动校验时报「校验和不一致」而拒绝启动。
+	{version: 123, name: "portrait_library", checksum: "sha256:portrait-library-v123-20261119", apply: func(tx *gorm.DB) error {
+		// 站点级模特库：只建新表；图片文件在数据目录 portrait-library/ 下。
+		// 与姿势库（v85）结构同源，维度换成年龄段 / 性别 / 取景。
+		return tx.AutoMigrate(&model.PortraitLibrarySource{}, &model.PortraitLibraryItem{})
+	}},
+	// 124 是 L2 资产层：给条目补上反推描述、衍生变体与谱系列。
+	// 与 123 分成两步，是因为 123 已存在于生产账本；把两者合并会让生产库的 123 记录
+	// 找不到对应计划条目，而 124 又重复建表，最终卡在迁移账本校验上。
 	{version: 124, name: "portrait_library_assets", checksum: "sha256:portrait-library-assets-v124-20261210", apply: migratePortraitLibraryAssets},
 }
 
