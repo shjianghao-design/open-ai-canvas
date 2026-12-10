@@ -108,3 +108,79 @@ func TestExtraEnvDoesNotOverrideCoreWhitelist(t *testing.T) {
 		t.Error("环境变量不应放行任意域名")
 	}
 }
+
+// TestPrivateSchemeCallback 覆盖 RFC 8252 原生客户端回调。
+//
+// 这是最容易踩的回归点：WorkBuddy 桌面端真实注册的是
+// workbuddy://workbuddy/mcp/custom-mcp%3Aopen-ai-canvas/oauth/callback，
+// 该 URI 的 Hostname() 是 "workbuddy"，不匹配任何域名后缀，
+// 若只做域名校验会拒掉宿主本人的注册。
+func TestPrivateSchemeCallback(t *testing.T) {
+	t.Setenv("MCP_OAUTH_ALLOWED_REDIRECT_HOSTS", "")
+	t.Setenv("MCP_OAUTH_ALLOWED_REDIRECT_SCHEMES", "")
+
+	t.Run("WorkBuddy 桌面端真实回调应放行", func(t *testing.T) {
+		raw := "workbuddy://workbuddy/mcp/custom-mcp%3Aopen-ai-canvas/oauth/callback"
+		u, err := url.Parse(raw)
+		if err != nil {
+			t.Fatalf("解析失败: %v", err)
+		}
+		if _, ok := checkRedirectURI(u); !ok {
+			t.Errorf("应放行但被拒绝: %s", raw)
+		}
+	})
+
+	t.Run("CodeBuddy 私有 scheme 应放行", func(t *testing.T) {
+		u, _ := url.Parse("codebuddy://codebuddy/mcp/callback")
+		if _, ok := checkRedirectURI(u); !ok {
+			t.Error("codebuddy scheme 应放行")
+		}
+	})
+
+	t.Run("连接自测地址应放行", func(t *testing.T) {
+		u, _ := url.Parse("https://open.workbuddy.cn/oauth/callback/connectivity")
+		if _, ok := checkRedirectURI(u); !ok {
+			t.Error("连接自测回调应放行")
+		}
+	})
+
+	deniedSchemes := []string{
+		"myapp://callback",    // 未登记的第三方私有 scheme
+		"evil://evil/cb",      // 任意 scheme
+		"file:///etc/passwd",  // 本地文件协议
+		"javascript:alert(1)", // 危险协议
+		"data:text/html,<script>x</script>",
+		"ftp://example.com/cb",
+	}
+	for _, raw := range deniedSchemes {
+		u, err := url.Parse(raw)
+		if err != nil {
+			continue // 本身无法解析，等同于拒绝
+		}
+		if _, ok := checkRedirectURI(u); ok {
+			t.Errorf("应拒绝但被放行: %s", raw)
+		}
+	}
+}
+
+// TestExtraSchemeEnv 确认补充 scheme 环境变量生效且不放行任意 scheme。
+func TestExtraSchemeEnv(t *testing.T) {
+	t.Setenv("MCP_OAUTH_ALLOWED_REDIRECT_SCHEMES", "claude, cursor")
+	t.Setenv("MCP_OAUTH_ALLOWED_REDIRECT_HOSTS", "")
+
+	for _, raw := range []string{"claude://auth/cb", "cursor://callback"} {
+		u, _ := url.Parse(raw)
+		if _, ok := checkRedirectURI(u); !ok {
+			t.Errorf("补充 scheme 应放行: %s", raw)
+		}
+	}
+	// 核心 scheme 不受环境影响
+	u, _ := url.Parse("workbuddy://workbuddy/mcp/cb")
+	if _, ok := checkRedirectURI(u); !ok {
+		t.Error("核心 scheme 仍应放行")
+	}
+	u2, _ := url.Parse("evil://cb")
+	if _, ok := checkRedirectURI(u2); ok {
+		t.Error("未登记 scheme 仍应拒绝")
+	}
+}

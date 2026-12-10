@@ -159,10 +159,19 @@ func (h *Handlers) Register(w http.ResponseWriter, r *http.Request) {
 		writeOAuthError(w, http.StatusBadRequest, "invalid_client_metadata", "仅支持 token_endpoint_auth_method=none 的公开客户端")
 		return
 	}
-	// 回调地址 host 必须命中受信宿主白名单，否则拒绝注册。
-	// 开放平台规范要求 client_name 为 "WorkBuddy Connector" / "CodeBuddy"，
-	// 且回调域名命中 *.workbuddy.cn / *.codebuddy.cn / *.workbuddy.ai /
-	// copilot.tencent.com / staging-codebuddy.tencent.com，通配符需支持多级子域名。
+	// 回调地址必须命中受信白名单，否则拒绝注册。
+	//
+	// 校验分两条路径，缺一不可：
+	//
+	//  1. http/https 回调：校验 host 命中开放平台域名白名单
+	//     （*.workbuddy.cn / *.codebuddy.cn / *.workbuddy.ai /
+	//     copilot.tencent.com / staging-codebuddy.tencent.com，通配符支持多级子域）。
+	//
+	//  2. 私有 scheme 回调（RFC 8252 原生客户端）：WorkBuddy 桌面端实际注册的是
+	//     workbuddy://workbuddy/mcp/custom-mcp%3Aopen-ai-canvas/oauth/callback，
+	//     这类 URI 没有 host 可言（驼峰方案名不能当域名），只能校验 scheme。
+	//     若不给这条路径，收紧白名单会把宿主本人的注册一起拒掉，形成硬回归。
+	//
 	// 此处不做静默降级：静默会让宿主拿到一个永远无法完成回调的 client，
 	// 表现为"授权后卡住"，排查成本远高于注册阶段直接报错。
 	for _, raw := range body.RedirectURIs {
@@ -171,13 +180,12 @@ func (h *Handlers) Register(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		parsed, parseErr := url.Parse(uri)
-		if parseErr != nil || parsed.Hostname() == "" {
+		if parseErr != nil {
 			writeOAuthError(w, http.StatusBadRequest, "invalid_redirect_uri", "redirect_uri 无法解析："+uri)
 			return
 		}
-		if !isTrustedRedirectHost(parsed.Hostname()) {
-			writeOAuthError(w, http.StatusBadRequest, "invalid_redirect_uri",
-				"redirect_uri 域名不在受信白名单内："+parsed.Hostname())
+		if reason, ok := checkRedirectURI(parsed); !ok {
+			writeOAuthError(w, http.StatusBadRequest, "invalid_redirect_uri", reason)
 			return
 		}
 	}
@@ -543,6 +551,73 @@ func isTrustedRedirectHost(host string) bool {
 		}
 	}
 	return false
+}
+
+// trustedRedirectSchemes 是允许的私有 URI scheme（RFC 8252 原生客户端回调）。
+//
+// WorkBuddy 桌面端真实的注册请求是
+// workbuddy://workbuddy/mcp/custom-mcp%3Aopen-ai-canvas/oauth/callback，
+// 这类地址没有 host 语义：url.Parse 得到的 Hostname() 是 "workbuddy"，
+// 而它既非域名也无法用域名后缀匹配。必须单独按 scheme 放行，
+// 否则收紧域名白名单会把宿主自己的注册一并拒绝——那是比漏洞更严重的回归。
+var trustedRedirectSchemes = []string{
+	"workbuddy",
+	"codebuddy",
+}
+
+// checkRedirectURI 判定单个回调地址是否受信，返回拒绝原因便于定位。
+//
+// http/https 走域名白名单；私有 scheme 走 scheme 白名单；其余协议一律拒绝。
+func checkRedirectURI(u *url.URL) (string, bool) {
+	if u == nil {
+		return "redirect_uri 为空", false
+	}
+	scheme := strings.ToLower(strings.TrimSpace(u.Scheme))
+	switch scheme {
+	case "http", "https":
+		host := u.Hostname()
+		if host == "" {
+			return "redirect_uri 缺少 host：" + u.String(), false
+		}
+		if !isTrustedRedirectHost(host) {
+			return "redirect_uri 域名不在受信白名单内：" + host, false
+		}
+		return "", true
+	case "":
+		return "redirect_uri 缺少 scheme：" + u.String(), false
+	default:
+		// 私有 scheme：WorkBuddy / CodeBuddy 桌面端原生回调
+		for _, s := range trustedRedirectSchemes {
+			if scheme == s {
+				return "", true
+			}
+		}
+		for _, s := range extraTrustedRedirectSchemes() {
+			if scheme == s {
+				return "", true
+			}
+		}
+		return "redirect_uri scheme 不在受信白名单内：" + scheme, false
+	}
+}
+
+// extraTrustedRedirectSchemes 解析 MCP_OAUTH_ALLOWED_REDIRECT_SCHEMES 补充 scheme，
+// 逗号分隔。用于放行非 WorkBuddy 宿主的私有回调（如 claude、cursor）。
+func extraTrustedRedirectSchemes() []string {
+	raw := strings.TrimSpace(os.Getenv("MCP_OAUTH_ALLOWED_REDIRECT_SCHEMES"))
+	if raw == "" {
+		return nil
+	}
+	out := make([]string, 0, 4)
+	for _, item := range strings.Split(raw, ",") {
+		v := strings.ToLower(strings.TrimSpace(item))
+		v = strings.TrimSuffix(v, "://")
+		v = strings.TrimSuffix(v, ":")
+		if v != "" {
+			out = append(out, v)
+		}
+	}
+	return out
 }
 
 // extraTrustedRedirectSuffixes 解析 MCP_OAUTH_ALLOWED_REDIRECT_HOSTS 补充白名单，
