@@ -69,6 +69,12 @@ function newSlot(taskId: string, variantId: string, prompt: string): RenderSlot 
     return { key: `slot-${slotSeq}`, task: null, taskId, variantId, prompt };
 }
 
+/** 中文序号：参考产品用「方案一 / 方案二」标号，卡片宽度压到 1/5 时靠它区分。 */
+const VARIANT_ORDINALS = ["一", "二", "三", "四", "五", "六", "七", "八", "九", "十", "十一", "十二"];
+function variantOrdinal(index: number) {
+    return VARIANT_ORDINALS[index] ?? String(index + 1);
+}
+
 export default function PortraitStudioPage() {
     const { message } = App.useApp();
 
@@ -334,7 +340,8 @@ export default function PortraitStudioPage() {
         >
             <div className="grid gap-4 xl:grid-cols-[320px_1fr]">
                 {/* ============================== 左列：原图与档案 ============================== */}
-                <aside className="min-w-0 space-y-3">
+                {/* 参考产品左栏固定不动、右栏独立滚动：这里用 sticky + 自身滚动贴近该行为。 */}
+                <aside className="min-w-0 space-y-3 xl:sticky xl:top-0 xl:max-h-[calc(100dvh-140px)] xl:overflow-y-auto xl:pr-1">
                     <section className="rounded-[var(--card-radius)] bg-[var(--library-surface)] p-3">
                         <div className="flex items-center gap-2 text-sm font-medium">
                             <ImagePlus className="size-4" /> 加工原图
@@ -414,6 +421,24 @@ export default function PortraitStudioPage() {
                             </Button>
                         ) : null}
                     </section>
+
+                    {/* 模型信息：参考产品在左栏底部标出本次用的文本/生图模型，便于复现失败样本 */}
+                    {variantsModel || describeModel ? (
+                        <section className="rounded-[var(--card-radius)] bg-[var(--library-surface)] px-3 py-2 text-[11px] text-[var(--text-secondary)]">
+                            {describeModel ? (
+                                <div className="flex items-center gap-2">
+                                    <span className="shrink-0 text-[var(--text-tertiary)]">识图模型</span>
+                                    <span className="truncate">{describeModel}</span>
+                                </div>
+                            ) : null}
+                            {variantsModel ? (
+                                <div className="mt-1 flex items-center gap-2">
+                                    <span className="shrink-0 text-[var(--text-tertiary)]">文本模型</span>
+                                    <span className="truncate">{variantsModel}</span>
+                                </div>
+                            ) : null}
+                        </section>
+                    ) : null}
 
                     {/* 临时资产区：本页加工过程的暂存与转正入口 */}
                     <section className="rounded-[var(--card-radius)] bg-[var(--library-surface)] p-3">
@@ -530,31 +555,54 @@ export default function PortraitStudioPage() {
                                             {variantsModel ? <Tag bordered={false}>{variantsModel}</Tag> : null}
                                             共 {variants.length} 条方案
                                         </div>
-                                        <div className="grid gap-2 sm:grid-cols-2">
-                                            {variants.map((variant) => (
-                                                <div key={variant.id} className={`rounded-[var(--radius-sm)] border p-2 ${selectedID === variant.id ? "border-[var(--accent)] bg-[var(--library-surface)]" : "border-[var(--border)]"}`}>
-                                                    <div className="flex items-center gap-1.5">
-                                                        <span className="truncate text-xs font-medium">{variant.title || variant.id}</span>
-                                                        {variant.shot ? <Tag bordered={false} className="ml-auto shrink-0">{variant.shot}</Tag> : null}
+                                        {/* 参考产品是等宽横排：卡片按 180px 下限自动填充，宽屏下自然排成 5 列。 */}
+                                        <div className="grid grid-cols-[repeat(auto-fill,minmax(180px,1fr))] items-start gap-2">
+                                            {variants.map((variant, index) => {
+                                                const pending = slots.some(
+                                                    (entry) => entry.variantId === variant.id && (!entry.task || entry.task.status === "queued" || entry.task.status === "running"),
+                                                );
+                                                const active = selectedID === variant.id;
+                                                return (
+                                                    <div
+                                                        key={variant.id}
+                                                        className={`flex flex-col overflow-hidden rounded-[var(--radius-sm)] border bg-[var(--library-surface)] ${active ? "border-[var(--accent)]" : "border-[var(--border)]"}`}
+                                                    >
+                                                        <div className="flex items-center gap-1.5 border-b border-[var(--border)] px-2 py-1.5">
+                                                            <span className="grid size-4 shrink-0 place-items-center rounded-full bg-[var(--accent)] text-[10px] font-medium text-[var(--accent-foreground)]">
+                                                                {variantOrdinal(index)}
+                                                            </span>
+                                                            <span className="truncate text-xs font-medium">
+                                                                方案{variantOrdinal(index)}：{variant.title || variant.shot || variant.id}
+                                                            </span>
+                                                        </div>
+                                                        <p className="max-h-40 flex-1 overflow-y-auto px-2 py-1.5 text-[11px] leading-relaxed text-[var(--text-secondary)]">{variant.prompt}</p>
+                                                        <div className="flex gap-1 border-t border-[var(--border)] px-1.5 py-1.5">
+                                                            <Button
+                                                                size="small"
+                                                                type="primary"
+                                                                className="h-6 flex-1 px-1.5 text-[11px]"
+                                                                icon={<Sparkles className="size-3" />}
+                                                                disabled={pending}
+                                                                loading={pending}
+                                                                onClick={() => void runRender(variant.prompt, variant.id)}
+                                                            >
+                                                                生成图片
+                                                            </Button>
+                                                            <Button
+                                                                size="small"
+                                                                className="h-6 shrink-0 px-1.5 text-[11px]"
+                                                                icon={<ListChecks className="size-3" />}
+                                                                onClick={() => {
+                                                                    setSelectedID(variant.id);
+                                                                    setEditingPrompt(variant.prompt);
+                                                                }}
+                                                            >
+                                                                用作原子词
+                                                            </Button>
+                                                        </div>
                                                     </div>
-                                                    <p className="mt-1 line-clamp-3 text-[11px] leading-relaxed text-[var(--text-secondary)]">{variant.prompt}</p>
-                                                    <div className="mt-1.5 flex gap-1.5">
-                                                        <Button size="small" type="primary" ghost className="h-6 px-2 text-[11px]" icon={<ListChecks className="size-3" />} onClick={() => { setSelectedID(variant.id); setEditingPrompt(variant.prompt); }}>
-                                                            用此原子生成相似
-                                                        </Button>
-                                                        <Button
-                                                            size="small"
-                                                            type="text"
-                                                            className="h-6 px-2 text-[11px]"
-                                                            icon={<Sparkles className="size-3" />}
-                                                            disabled={phase === "rendering"}
-                                                            onClick={() => void runRender(variant.prompt, variant.id)}
-                                                        >
-                                                            直接出图
-                                                        </Button>
-                                                    </div>
-                                                </div>
-                                            ))}
+                                                );
+                                            })}
                                         </div>
                                     </div>
                                 ) : (
@@ -575,7 +623,7 @@ export default function PortraitStudioPage() {
                                         </span>
                                     ) : (
                                         <Button type="primary" size="small" icon={<ListChecks className="size-3.5" />} disabled={!editingPrompt.trim()} onClick={() => void runRender(editingPrompt, selectedID || undefined)}>
-                                            用此原子生成相似
+                                            生成图片
                                         </Button>
                                     )
                                 }
@@ -588,7 +636,7 @@ export default function PortraitStudioPage() {
                                     }}
                                     autoSize={{ minRows: 3, maxRows: 8 }}
                                     className="text-xs"
-                                    placeholder="点方案卡「用此原子生成相似」填入，或直接写提示词"
+                                    placeholder="点方案卡「用作原子词」填入，或直接写提示词"
                                 />
                                 <p className="mt-1.5 flex flex-wrap items-center gap-2 text-[11px] text-[var(--text-secondary)]">
                                     {selectedVariant ? <Tag bordered={false}>已选：{selectedVariant.title}</Tag> : null}
