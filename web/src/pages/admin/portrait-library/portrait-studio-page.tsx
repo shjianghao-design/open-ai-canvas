@@ -327,6 +327,7 @@ export default function PortraitStudioPage() {
         <AdminPageFrame
             title="模特衍生工作区"
             description="上传原图或选库内模特 → 反推 → 相似提示词 → 出图，满意再入库。中间产物存临时资产，不污染模特库。"
+            scroll
         >
             <div className="grid gap-4 xl:grid-cols-[320px_1fr]">
                 {/* ============================== 左列：原图与档案 ============================== */}
@@ -640,17 +641,21 @@ function ResultCard({
     const succeeded = task?.status === "succeeded";
     const preview = succeeded ? task?.previewUrl || "" : "";
     const resourceID = task && succeeded ? taskResourceID(task) : "";
+    const imageSrc = preview || (resourceID ? resourceFileUrl(resourceID) : "");
+    const running = Boolean(task) && (task!.status === "running" || task!.status === "queued");
     return (
         <div className="rounded-[var(--radius-sm)] border border-[var(--border)] p-2">
             <div className="aspect-[3/4] overflow-hidden rounded-[var(--radius-sm)] bg-[var(--library-cover-surface)]">
-                {task && (task.status === "running" || task.status === "queued") ? (
-                    <div className="grid size-full place-items-center text-xs text-[var(--text-secondary)]">
-                        <Spin size="small" /> {taskStatusLabel(task.status)}
+                {imageSrc ? (
+                    <img className="size-full object-cover" src={imageSrc} alt="出图结果" />
+                ) : running || !task ? (
+                    <div className="grid size-full place-items-center gap-1 text-xs text-[var(--text-secondary)]">
+                        <Spin size="small" /> {taskStatusLabel(task?.status || "queued")}
                     </div>
-                ) : preview || resourceID ? (
-                    <img className="size-full object-cover" src={preview || resourceFileUrl(resourceID)} alt="出图结果" />
                 ) : (
-                    <div className="grid size-full place-items-center px-2 text-center text-xs text-[var(--state-danger)]">{task?.error || taskStatusLabel(task?.status || "failed")}</div>
+                    <div className="grid size-full place-items-center px-2 text-center text-xs text-[var(--state-danger)]">
+                        {task?.error || taskStatusLabel(task?.status || "failed")}
+                    </div>
                 )}
             </div>
             <div className="mt-1.5 flex flex-wrap gap-1">
@@ -696,6 +701,19 @@ function taskResourceID(task: GenerationTask) {
     const assetID = task.outputs?.find((output) => output.materializedAssetId)?.materializedAssetId;
     if (assetID) return assetID;
     const raw = task.resultJson || "";
-    const matched = raw.match(/resource:([0-9a-zA-Z_-]+)/);
-    return matched ? matched[1] : "";
+    // 产物登记与未登记两种形态都要认：已登记是 resource:<id>，
+    // 未登记时 resultJson.images[].resourceId 是裸 ID（canvas_image 任务默认如此）。
+    const storageMatched = raw.match(/resource:([0-9a-zA-Z_-]+)/);
+    if (storageMatched) return storageMatched[1];
+    try {
+        const parsed = JSON.parse(raw) as { images?: Array<{ resourceId?: string }> };
+        const images = Array.isArray(parsed?.images) ? parsed.images : [];
+        for (const image of images) {
+            const id = (image?.resourceId || "").trim();
+            if (id) return id;
+        }
+    } catch {
+        // resultJson 不是合法 JSON 时保持空串，由卡片显示失败态。
+    }
+    return "";
 }
