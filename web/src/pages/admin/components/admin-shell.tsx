@@ -136,6 +136,7 @@ const adminNavigation: AdminNavigationGroup[] = [
             { path: "/admin/prompt-templates", keywords: "提示词 模板 分镜 prompt", label: "提示词模板", shortLabel: "模板", icon: <MessageSquareText className="size-4" /> },
             { path: "/admin/pose-library", keywords: "姿势 动作 pose", label: "姿势库", shortLabel: "姿势", icon: <PersonStanding className="size-4" /> },
             { path: "/admin/portrait-library", keywords: "模特 人像 童模 portrait", label: "模特库", shortLabel: "模特", icon: <UserRound className="size-4" /> },
+            { path: "/admin/portrait-studio", keywords: "模特 衍生 工作区 加工 出图 studio", label: "模特衍生工作区", shortLabel: "衍生", icon: <Wand2 className="size-4" /> },
             { path: "/admin/settings/drawing-engine", keywords: "绘图 画板 引擎", label: "绘图工具", shortLabel: "绘图", icon: <Paintbrush className="size-4" /> },
             { path: "/admin/plugins", keywords: "插件 扩展 协议 plugin", label: "插件管理", shortLabel: "插件", icon: <PlugZap className="size-4" /> },
             { path: "/admin/mcp", keywords: "MCP 工具 连接 市场 Agent", label: "MCP 管理", shortLabel: "MCP", icon: <PlugZap className="size-4" /> },

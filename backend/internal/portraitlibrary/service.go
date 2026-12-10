@@ -22,6 +22,10 @@ import (
 const (
 	// SourceCustom 是管理员在后台逐张上传的自建模特。
 	SourceCustom = "custom"
+	// SourceStudio 标记模特衍生工作区的临时资产：未定稿的加工产物。
+	// 这类条目 enabled=false，不进用户目录、不出现在模特库列表，
+	// 只有在工作区里点「存为模特资产」转正（改回 custom + enabled）后才对外可见。
+	SourceStudio = "studio"
 	// PackFormat 是影策通用模特包格式标识，供以后接入其他模特来源。
 	PackFormat = "yingce-portrait-library"
 

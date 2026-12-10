@@ -252,6 +252,58 @@ export function listPortraitLibraryVariants(id: string) {
     );
 }
 
+/* --------------------------- 模特衍生工作区 --------------------------- */
+/*
+ * 独立加工页：上传/选择原图 → ① 反推描述 → ② 相似提示词 → ③ 出图 →
+ * 产物「下载 / 存为临时资产 / 存为模特资产」。
+ * 临时资产与模特资产共用条目表（sourceKey=studio 且 enabled=false 为临时），
+ * 前端只跟四个工作区端点打交道；①②③直接复用上面的能力端点。
+ */
+
+export type AdminPortraitStudioPage = {
+    items: AdminPortraitLibraryItem[];
+    total: number;
+    page: number;
+    pageSize: number;
+};
+
+export function listPortraitStudioItems(params?: { page?: number; pageSize?: number }, signal?: AbortSignal) {
+    return http.get<AdminPortraitStudioPage>("/admin/portrait-studio/items", { params: compactApiParams(params || {}), signal });
+}
+
+export function uploadPortraitStudioItem(input: { file: File; name: string; age: string; gender: string; shot: string }) {
+    const form = new FormData();
+    form.append("file", input.file, input.file.name);
+    form.append("name", input.name.trim());
+    form.append("age", input.age.trim());
+    form.append("gender", input.gender.trim());
+    form.append("shot", input.shot);
+    return http.post<{ item: AdminPortraitLibraryItem }>("/admin/portrait-studio/items", form);
+}
+
+export function deletePortraitStudioItem(id: string) {
+    return http.delete<{ ok: boolean }>(`/admin/portrait-studio/items/${encodeURIComponent(id)}`);
+}
+
+export function promotePortraitStudioItem(
+    id: string,
+    input: { name?: string; age?: string; gender?: string; shot?: string } = {},
+) {
+    return http.post<{ item: AdminPortraitLibraryItem }>(`/admin/portrait-studio/items/${encodeURIComponent(id)}/promote`, input);
+}
+
+/** 把一次已成功的出图任务收编：model=false 存为临时资产，model=true 直接转正为模特资产。 */
+export function savePortraitStudioTaskAsset(input: {
+    originId?: string;
+    taskId: string;
+    variantId?: string;
+    name?: string;
+    shot?: string;
+    model: boolean;
+}) {
+    return http.post<{ item: AdminPortraitLibraryItem }>("/admin/portrait-studio/save-task", input);
+}
+
 export type PortraitLibraryPackPreview = {
     format: "yingce-portrait-library";
     sourceName: string;

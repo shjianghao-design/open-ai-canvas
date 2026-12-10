@@ -15,25 +15,28 @@ const (
 )
 
 type (
-	PortraitLibraryCatalogQuery       = portraitlibrary.CatalogQuery
-	PortraitLibraryCatalogPage        = portraitlibrary.CatalogPage
-	PortraitLibraryFileVariant        = portraitlibrary.FileVariant
-	PortraitLibraryOpenedFile         = portraitlibrary.OpenedFile
-	PortraitLibraryAdminQuery         = portraitlibrary.AdminQuery
-	PortraitLibraryAdminPage          = portraitlibrary.AdminPage
-	PortraitLibraryAdminItem          = portraitlibrary.AdminItem
-	PortraitLibraryImportRequest      = portraitlibrary.ImportRequest
-	PortraitLibraryImportResult       = portraitlibrary.ImportResult
-	PortraitLibrarySyncRequest        = portraitlibrary.SyncRequest
-	PortraitLibrarySyncResult         = portraitlibrary.SyncResult
-	PortraitLibraryUpdateItemRequest  = portraitlibrary.UpdateItemRequest
-	PortraitLibraryBulkRequest        = portraitlibrary.BulkRequest
-	PortraitLibraryBulkResult         = portraitlibrary.BulkResult
-	PortraitLibraryCreateItemRequest  = portraitlibrary.CreateItemRequest
-	PortraitLibraryDerivedItemRequest = portraitlibrary.DerivedItemRequest
-	PortraitLibraryDescription        = portraitlibrary.AssetDescription
-	PortraitLibraryAssetVariants      = portraitlibrary.AssetVariants
-	PortraitLibraryPromptVariant      = model.PortraitLibraryPromptVariant
+	PortraitLibraryCatalogQuery         = portraitlibrary.CatalogQuery
+	PortraitLibraryCatalogPage          = portraitlibrary.CatalogPage
+	PortraitLibraryFileVariant          = portraitlibrary.FileVariant
+	PortraitLibraryOpenedFile           = portraitlibrary.OpenedFile
+	PortraitLibraryAdminQuery           = portraitlibrary.AdminQuery
+	PortraitLibraryAdminPage            = portraitlibrary.AdminPage
+	PortraitLibraryAdminItem            = portraitlibrary.AdminItem
+	PortraitLibraryImportRequest        = portraitlibrary.ImportRequest
+	PortraitLibraryImportResult         = portraitlibrary.ImportResult
+	PortraitLibrarySyncRequest          = portraitlibrary.SyncRequest
+	PortraitLibrarySyncResult           = portraitlibrary.SyncResult
+	PortraitLibraryUpdateItemRequest    = portraitlibrary.UpdateItemRequest
+	PortraitLibraryBulkRequest          = portraitlibrary.BulkRequest
+	PortraitLibraryBulkResult           = portraitlibrary.BulkResult
+	PortraitLibraryCreateItemRequest    = portraitlibrary.CreateItemRequest
+	PortraitLibraryDerivedItemRequest   = portraitlibrary.DerivedItemRequest
+	PortraitLibraryStudioPage           = portraitlibrary.StudioPage
+	PortraitLibraryStudioCreateRequest  = portraitlibrary.StudioCreateRequest
+	PortraitLibraryStudioPromoteRequest = portraitlibrary.StudioPromoteRequest
+	PortraitLibraryDescription          = portraitlibrary.AssetDescription
+	PortraitLibraryAssetVariants        = portraitlibrary.AssetVariants
+	PortraitLibraryPromptVariant        = model.PortraitLibraryPromptVariant
 )
 
 // PortraitLibraryUseResult 是一张选用后复制到当前用户名下的模特图。

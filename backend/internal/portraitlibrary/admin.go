@@ -37,17 +37,18 @@ type AdminItem struct {
 }
 
 type AdminPage struct {
-	Items    []AdminItem                                `json:"items"`
-	Total    int64                                      `json:"total"`
-	Page     int                                        `json:"page"`
-	PageSize int                                        `json:"pageSize"`
-	Stats    Stats                                      `json:"stats"`
-	Sources  []model.PortraitLibrarySource              `json:"sources"`
-	Ages     []repository.PortraitLibraryAgeSummary     `json:"ages"`
+	Items    []AdminItem                            `json:"items"`
+	Total    int64                                  `json:"total"`
+	Page     int                                    `json:"page"`
+	PageSize int                                    `json:"pageSize"`
+	Stats    Stats                                  `json:"stats"`
+	Sources  []model.PortraitLibrarySource          `json:"sources"`
+	Ages     []repository.PortraitLibraryAgeSummary `json:"ages"`
 }
 
 func (s *Service) stats() (Stats, error) {
-	rows, err := s.repo.PortraitLibraryStatusCounts()
+	// 工作区临时资产有独立页面管理，不计入模特库的总数与同步状态。
+	rows, err := s.repo.PortraitLibraryStatusCounts(SourceStudio)
 	if err != nil {
 		return Stats{}, err
 	}
@@ -80,7 +81,7 @@ func (s *Service) AdminList(actor *model.User, query AdminQuery) (*AdminPage, er
 	}
 	page, pageSize := normalizePage(query.Page, query.PageSize)
 	pageSize = min(max(pageSize, 1), 100)
-	items, total, err := s.repo.AdminPortraitLibraryItems(repository.PortraitLibraryFilter{Keyword: clip(query.Keyword, 80), SourceKey: clip(query.SourceKey, 64), Age: clip(query.Age, 40), Status: query.Status}, pageSize, (page-1)*pageSize)
+	items, total, err := s.repo.AdminPortraitLibraryItems(repository.PortraitLibraryFilter{Keyword: clip(query.Keyword, 80), SourceKey: clip(query.SourceKey, 64), ExcludeSourceKey: SourceStudio, Age: clip(query.Age, 40), Status: query.Status}, pageSize, (page-1)*pageSize)
 	if err != nil {
 		return nil, err
 	}
@@ -96,11 +97,17 @@ func (s *Service) AdminList(actor *model.User, query AdminQuery) (*AdminPage, er
 	if err != nil {
 		return nil, err
 	}
-	ages, err := s.repo.PortraitLibraryAgeSummaries()
+	visibleSources := make([]model.PortraitLibrarySource, 0, len(sources))
+	for _, source := range sources {
+		if source.Key != SourceStudio {
+			visibleSources = append(visibleSources, source)
+		}
+	}
+	ages, err := s.repo.PortraitLibraryAgeSummaries(SourceStudio)
 	if err != nil {
 		return nil, err
 	}
-	return &AdminPage{Items: views, Total: total, Page: page, PageSize: pageSize, Stats: stats, Sources: sources, Ages: ages}, nil
+	return &AdminPage{Items: views, Total: total, Page: page, PageSize: pageSize, Stats: stats, Sources: visibleSources, Ages: ages}, nil
 }
 
 type UpdateItemRequest struct {
@@ -286,6 +293,11 @@ type CreateItemRequest struct {
 	Shot   string
 	Code   string
 	Data   []byte
+	// 工作区「存为模特资产」带过来的加工上下文：身份条款直接继承，不重新反推。
+	Description  string
+	ParentID     string
+	VariantID    string
+	RenderTaskID string
 }
 
 // CreateCustomItem 保存管理员上传的一张自建模特图。填写相同编号的多张图会合并为同一模特的不同取景。
@@ -326,10 +338,18 @@ func (s *Service) CreateCustomItem(actor *model.User, req CreateItemRequest) (*A
 		group = code
 	}
 	shot := normalizeShot(req.Shot)
+	description := clip(req.Description, 4000)
+	origin := model.PortraitLibraryOriginManual
+	if strings.TrimSpace(req.ParentID) != "" || strings.TrimSpace(req.RenderTaskID) != "" {
+		origin = model.PortraitLibraryOriginStudio
+	}
 	item := &model.PortraitLibraryItem{
 		ID: id, SourceKey: SourceCustom, ExternalKey: id, GroupKey: SourceCustom + ":" + group, Code: code,
-		Age: age, Gender: gender, Shot: shot, Name: name, SearchText: searchText(name, age, gender, shot, code),
-		SortOrder: maxOrder + 1, Enabled: true, Status: model.PortraitLibraryStatusPending, CreatedBy: actor.ID, CreatedAt: now, UpdatedAt: now,
+		Age: age, Gender: gender, Shot: shot, Name: name, SearchText: searchText(name, age, gender, shot, code, "", description),
+		SortOrder: maxOrder + 1, Enabled: true, Status: model.PortraitLibraryStatusPending,
+		Description: description, Origin: origin,
+		ParentID: clip(strings.TrimSpace(req.ParentID), 36), VariantID: clip(req.VariantID, 64), RenderTaskID: clip(req.RenderTaskID, 36),
+		CreatedBy: actor.ID, CreatedAt: now, UpdatedAt: now,
 	}
 	if err := s.repo.CreatePortraitLibraryItem(item); err != nil {
 		return nil, err

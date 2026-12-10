@@ -14,6 +14,9 @@ const (
 	PortraitLibraryOriginManual  = "manual"
 	PortraitLibraryOriginImport  = "import"
 	PortraitLibraryOriginDerived = "derived"
+	// PortraitLibraryOriginStudio 标记工作区加工产生的条目。
+	// 临时资产和由它转正的模特资产都保留这个来历，供谱系回溯。
+	PortraitLibraryOriginStudio = "studio"
 )
 
 // PortraitLibraryPromptVariant 是一条衍生提示词。

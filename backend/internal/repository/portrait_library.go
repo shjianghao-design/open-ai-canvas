@@ -11,14 +11,17 @@ import (
 )
 
 // PortraitLibraryFilter 是模特库列表的筛选条件。VisibleOnly 只返回已启用且图片已同步的条目。
+// ExcludeSourceKey 把一个来源整体排除出后台列表——工作室（studio）的临时资产有独立页面管理，
+// 混进模特库列表只会让运营分不清哪些已经定稿。
 type PortraitLibraryFilter struct {
-	Keyword     string
-	SourceKey   string
-	Age         string
-	Gender      string
-	Shot        string
-	Status      string
-	VisibleOnly bool
+	Keyword          string
+	SourceKey        string
+	ExcludeSourceKey string
+	Age              string
+	Gender           string
+	Shot             string
+	Status           string
+	VisibleOnly      bool
 }
 
 type PortraitLibraryFacet struct {
@@ -49,6 +52,9 @@ func (r *Repository) portraitLibraryQuery(filter PortraitLibraryFilter) *gorm.DB
 	}
 	if filter.SourceKey != "" {
 		query = query.Where("source_key = ?", filter.SourceKey)
+	}
+	if filter.ExcludeSourceKey != "" {
+		query = query.Where("source_key <> ?", filter.ExcludeSourceKey)
 	}
 	if filter.Age != "" {
 		query = query.Where("age = ?", filter.Age)
@@ -227,15 +233,25 @@ func (r *Repository) AdminPortraitLibraryItems(filter PortraitLibraryFilter, lim
 	return items, total, err
 }
 
-func (r *Repository) PortraitLibraryStatusCounts() ([]PortraitLibraryStatusCount, error) {
+// PortraitLibraryStatusCounts 按状态与启用位分组计数；excludeSourceKey 非空时排除该来源
+// （工作区临时资产不算进模特库的统计口径）。
+func (r *Repository) PortraitLibraryStatusCounts(excludeSourceKey string) ([]PortraitLibraryStatusCount, error) {
 	var rows []PortraitLibraryStatusCount
-	err := r.db.Model(&model.PortraitLibraryItem{}).Select("status, enabled, COUNT(*) AS count").Group("status, enabled").Scan(&rows).Error
+	query := r.db.Model(&model.PortraitLibraryItem{})
+	if excludeSourceKey != "" {
+		query = query.Where("source_key <> ?", excludeSourceKey)
+	}
+	err := query.Select("status, enabled, COUNT(*) AS count").Group("status, enabled").Scan(&rows).Error
 	return rows, err
 }
 
-func (r *Repository) PortraitLibraryAgeSummaries() ([]PortraitLibraryAgeSummary, error) {
+func (r *Repository) PortraitLibraryAgeSummaries(excludeSourceKey string) ([]PortraitLibraryAgeSummary, error) {
 	rows := []PortraitLibraryAgeSummary{}
-	err := r.db.Model(&model.PortraitLibraryItem{}).
+	query := r.db.Model(&model.PortraitLibraryItem{})
+	if excludeSourceKey != "" {
+		query = query.Where("source_key <> ?", excludeSourceKey)
+	}
+	err := query.
 		Select("source_key, age, COUNT(*) AS total, SUM(CASE WHEN status = ? THEN 1 ELSE 0 END) AS ready, SUM(CASE WHEN enabled THEN 1 ELSE 0 END) AS enabled", model.PortraitLibraryStatusReady).
 		Group("source_key, age").Order("MIN(sort_order) asc").Scan(&rows).Error
 	return rows, err
@@ -285,6 +301,6 @@ func (r *Repository) PortraitLibraryGroupFacets(column string, filter PortraitLi
 		return nil, gorm.ErrInvalidField
 	}
 	rows := []PortraitLibraryFacet{}
-	err := r.portraitLibraryQuery(filter).Select(column+" AS name, COUNT(DISTINCT group_key) AS count").Group(column).Order("MIN(sort_order) asc").Scan(&rows).Error
+	err := r.portraitLibraryQuery(filter).Select(column + " AS name, COUNT(DISTINCT group_key) AS count").Group(column).Order("MIN(sort_order) asc").Scan(&rows).Error
 	return rows, err
 }

@@ -26,3 +26,10 @@ type PortraitLibraryVariantsResult = app.PortraitLibraryVariantsResult
 type PortraitLibraryRenderRequest = app.PortraitLibraryRenderRequest
 type PortraitLibraryRenderResult = app.PortraitLibraryRenderResult
 type PortraitLibraryRenderCommitRequest = app.PortraitLibraryRenderCommitRequest
+
+// 模特衍生工作区。
+type PortraitStudioUploadRequest = app.PortraitStudioUploadRequest
+type PortraitStudioSaveTaskAssetRequest = app.PortraitStudioSaveTaskAssetRequest
+type PortraitStudioPromoteRequest = app.PortraitLibraryStudioPromoteRequest
+type PortraitStudioPage = app.PortraitLibraryStudioPage
+type PortraitStudioItem = app.PortraitLibraryAdminItem
