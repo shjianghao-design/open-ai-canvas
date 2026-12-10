@@ -235,18 +235,21 @@ export default function PortraitStudioPage() {
             return;
         }
         const slot = newSlot("", variantId || "", text);
+        // 用 slot.key 做稳定标识：一旦 setSlots 里换成新对象（补 taskId），
+        // 对象引用比较就会全部失效，导致轮询结果永远写不回卡片。
+        const slotKey = slot.key;
         setSlots((prev) => [slot, ...prev].slice(0, 12));
         setPhase("rendering");
         try {
             const submitted = await renderPortraitLibraryItem(originID, { variantId: slot.variantId || undefined, prompt: text });
-            setSlots((prev) => prev.map((entry) => (entry === slot ? { ...entry, taskId: submitted.taskId } : entry)));
+            setSlots((prev) => prev.map((entry) => (entry.key === slotKey ? { ...entry, taskId: submitted.taskId } : entry)));
             const controller = new AbortController();
             abortRef.current = controller;
             const startedAt = Date.now();
             while (Date.now() - startedAt < POLL_TIMEOUT_MS) {
                 if (controller.signal.aborted) return;
                 const task = await queryGenerationTask(submitted.taskId, { signal: controller.signal });
-                setSlots((prev) => prev.map((entry) => (entry === slot ? { ...entry, task } : entry)));
+                setSlots((prev) => prev.map((entry) => (entry.key === slotKey ? { ...entry, task } : entry)));
                 if (task.status === "succeeded" || task.status === "failed" || task.status === "cancelled") {
                     setPhase("idle");
                     return;
@@ -257,7 +260,7 @@ export default function PortraitStudioPage() {
         } catch (error) {
             if (error instanceof DOMException && error.name === "AbortError") return;
             message.error(error instanceof Error ? error.message : "出图失败");
-            setSlots((prev) => prev.filter((entry) => entry !== slot));
+            setSlots((prev) => prev.filter((entry) => entry.key !== slotKey));
             setPhase("idle");
         }
     };
