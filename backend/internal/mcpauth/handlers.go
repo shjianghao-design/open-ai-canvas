@@ -159,6 +159,16 @@ func (h *Handlers) Register(w http.ResponseWriter, r *http.Request) {
 		writeOAuthError(w, http.StatusBadRequest, "invalid_client_metadata", "仅支持 token_endpoint_auth_method=none 的公开客户端")
 		return
 	}
+	// client_name 必须命中受信名单（见 checkClientName）。
+	//
+	// 与回调地址白名单是两道独立的闸门：回调地址决定"授权码能被送往哪里"，
+	// client_name 决定"这次注册是否来自我们认可的那个连接器"。二者叠加后，
+	// 即便将来出现白名单域名的开放重定向，攻击者也拿不到一个被登记为
+	// WorkBuddy Connector 的 client。
+	if reason, ok := checkClientName(body.ClientName); !ok {
+		writeOAuthError(w, http.StatusBadRequest, "invalid_client_metadata", reason)
+		return
+	}
 	// 回调地址必须命中受信白名单，否则拒绝注册。
 	//
 	// 校验分两条路径，缺一不可：
@@ -498,6 +508,78 @@ func firstNonEmpty(values ...string) string {
 		}
 	}
 	return ""
+}
+
+// --- 客户端名称白名单 ---
+//
+// 开放平台规范（docs/connector「前置配置 · 授权白名单」）要求授权服务端把
+// client_name 与域名一并加白，取值仅两个：
+//
+//	WorkBuddy Connector   —— WorkBuddy 云端动态注册时使用
+//	CodeBuddy             —— CodeBuddy 侧注册时使用
+//
+// 生产库实证（2026-12-10）：全部 7 条历史 client 恰好只有这两个名字，
+// 收紧不会误伤任何存量连接。
+
+// trustedClientNames 是允许注册的 client_name，大小写不敏感。
+var trustedClientNames = map[string]struct{}{
+	"workbuddy connector": {},
+	"codebuddy":           {},
+}
+
+// checkClientName 判定注册请求的 client_name 是否受信，返回拒绝原因。
+//
+// 规范未把 client_name 列为可省略字段，故这里不接受空值：放行空名会让
+// 任意脚本以默认名完成注册，白名单形同虚设。
+//
+// 匹配前做归一化：去首尾空白、折叠内部连续空白、转小写。这样
+// "WorkBuddy  Connector"（多空格）与 " workbuddy connector "（大小写/空白）
+// 都能命中，同时不允许任何前缀/后缀扩展——"WorkBuddy Connector 2" 会被拒。
+func checkClientName(raw string) (string, bool) {
+	name := normalizeClientName(raw)
+	if name == "" {
+		return "client_name 不能为空，应为 WorkBuddy Connector 或 CodeBuddy", false
+	}
+	if _, ok := trustedClientNames[name]; ok {
+		return "", true
+	}
+	for _, extra := range extraTrustedClientNames() {
+		if name == extra {
+			return "", true
+		}
+	}
+	// 只回显截断后的名字，避免把超长输入整段写进响应。
+	shown := raw
+	if len(shown) > 64 {
+		shown = shown[:64] + "…"
+	}
+	return "client_name 不在受信白名单内：" + strings.TrimSpace(shown) +
+		"（应为 WorkBuddy Connector 或 CodeBuddy）", false
+}
+
+// extraTrustedClientNames 解析 MCP_OAUTH_ALLOWED_CLIENT_NAMES 补充名单，
+// 逗号分隔（每项按 normalizeClientName 归一化）。
+//
+// 与 host/scheme 的补充白名单同理：将来若需要在同一 /mcp 端点接入
+// Claude Desktop、Cursor 等宿主，运维加一条环境变量即可放行，
+// 不必改代码发版；默认仍只认规范指定的两个名字。
+func extraTrustedClientNames() []string {
+	raw := strings.TrimSpace(os.Getenv("MCP_OAUTH_ALLOWED_CLIENT_NAMES"))
+	if raw == "" {
+		return nil
+	}
+	out := make([]string, 0, 4)
+	for _, item := range strings.Split(raw, ",") {
+		if v := normalizeClientName(item); v != "" {
+			out = append(out, v)
+		}
+	}
+	return out
+}
+
+// normalizeClientName 归一化名称用于白名单比对：折叠空白 + 转小写。
+func normalizeClientName(raw string) string {
+	return strings.ToLower(strings.Join(strings.Fields(raw), " "))
 }
 
 // --- 回调地址白名单 ---
