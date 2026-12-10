@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
 	"time"
 
@@ -157,6 +158,28 @@ func (h *Handlers) Register(w http.ResponseWriter, r *http.Request) {
 	if method := strings.TrimSpace(body.TokenEndpointAuthMethod); method != "" && method != "none" {
 		writeOAuthError(w, http.StatusBadRequest, "invalid_client_metadata", "仅支持 token_endpoint_auth_method=none 的公开客户端")
 		return
+	}
+	// 回调地址 host 必须命中受信宿主白名单，否则拒绝注册。
+	// 开放平台规范要求 client_name 为 "WorkBuddy Connector" / "CodeBuddy"，
+	// 且回调域名命中 *.workbuddy.cn / *.codebuddy.cn / *.workbuddy.ai /
+	// copilot.tencent.com / staging-codebuddy.tencent.com，通配符需支持多级子域名。
+	// 此处不做静默降级：静默会让宿主拿到一个永远无法完成回调的 client，
+	// 表现为"授权后卡住"，排查成本远高于注册阶段直接报错。
+	for _, raw := range body.RedirectURIs {
+		uri := strings.TrimSpace(raw)
+		if uri == "" {
+			continue
+		}
+		parsed, parseErr := url.Parse(uri)
+		if parseErr != nil || parsed.Hostname() == "" {
+			writeOAuthError(w, http.StatusBadRequest, "invalid_redirect_uri", "redirect_uri 无法解析："+uri)
+			return
+		}
+		if !isTrustedRedirectHost(parsed.Hostname()) {
+			writeOAuthError(w, http.StatusBadRequest, "invalid_redirect_uri",
+				"redirect_uri 域名不在受信白名单内："+parsed.Hostname())
+			return
+		}
 	}
 	client, err := h.store.RegisterClient(ClientRegistration{
 		ClientName:   body.ClientName,
@@ -467,4 +490,80 @@ func firstNonEmpty(values ...string) string {
 		}
 	}
 	return ""
+}
+
+// --- 回调地址白名单 ---
+//
+// 动态注册（RFC 7591）若不校验 redirect_uris 就形成开放重定向漏洞：
+// 攻击者注册一个 callback 指向自己站点的 client，诱导用户完成授权，
+// 即可用回调中的授权码换 token 读取受害者的画布数据。
+// 因此必须在注册阶段限定 host 白名单；authorize 阶段再逐字比对已登记地址
+// （clientAllowsRedirect 已实现后者），两层叠加才闭合该攻击面。
+
+// trustedRedirectSuffixes 是允许作为回调域名的后缀，
+// 匹配后缀自身与其任意层级子域名。
+var trustedRedirectSuffixes = []string{
+	"workbuddy.cn",
+	"codebuddy.cn",
+	"workbuddy.ai",
+}
+
+// trustedRedirectHosts 是无法用后缀表达、需要逐字匹配的回调域名。
+var trustedRedirectHosts = map[string]struct{}{
+	"copilot.tencent.com":           {},
+	"staging-codebuddy.tencent.com": {},
+}
+
+// isTrustedRedirectHost 判断回调域名是否在白名单内。
+//
+// 匹配规则（大小写不敏感，容忍尾部根点）：
+//   - 逐字命中 trustedRedirectHosts
+//   - 等于某个后缀，或是其后接 "." 的子域名（多级同样命中）
+//   - 命中 MCP_OAUTH_ALLOWED_REDIRECT_HOSTS 补充项
+//
+// 边界要严格：evilworkbuddy.cn 不得命中 workbuddy.cn，
+// 否则"前缀拼接"可绕过后缀匹配。
+func isTrustedRedirectHost(host string) bool {
+	h := strings.ToLower(strings.TrimSpace(host))
+	h = strings.TrimSuffix(h, ".")
+	if h == "" {
+		return false
+	}
+	if _, ok := trustedRedirectHosts[h]; ok {
+		return true
+	}
+	for _, suffix := range trustedRedirectSuffixes {
+		if h == suffix || strings.HasSuffix(h, "."+suffix) {
+			return true
+		}
+	}
+	for _, suffix := range extraTrustedRedirectSuffixes() {
+		if h == suffix || strings.HasSuffix(h, "."+suffix) {
+			return true
+		}
+	}
+	return false
+}
+
+// extraTrustedRedirectSuffixes 解析 MCP_OAUTH_ALLOWED_REDIRECT_HOSTS 补充白名单，
+// 逗号分隔，每项可写 "example.com" 或 "*.example.com"（二者等价）。
+//
+// 存在的理由：同一 /mcp 端点也服务 Claude Desktop、Cursor 等非 WorkBuddy 宿主，
+// 若把白名单写死为 WorkBuddy 域名，会让这些合法客户端注册失败、形成回归。
+// 用环境变量放行，运维无需改代码发版即可扩展，同时仍拒绝任意第三方域名。
+func extraTrustedRedirectSuffixes() []string {
+	raw := strings.TrimSpace(os.Getenv("MCP_OAUTH_ALLOWED_REDIRECT_HOSTS"))
+	if raw == "" {
+		return nil
+	}
+	out := make([]string, 0, 4)
+	for _, item := range strings.Split(raw, ",") {
+		v := strings.ToLower(strings.TrimSpace(item))
+		v = strings.TrimPrefix(v, "*.")
+		v = strings.TrimSuffix(v, ".")
+		if v != "" {
+			out = append(out, v)
+		}
+	}
+	return out
 }
