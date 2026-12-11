@@ -104,13 +104,28 @@ func (s *Service) ossSettingForResource(userID string, resource *model.Resource)
 	if err != nil {
 		return ossSettingValue{}, err
 	}
+	// 存储位置本身可能就把分发域名记成了 endpoint；同样折算回源站，
+	// 否则后续所有比较都会拿 CDN 域名去比对真实源站。
+	if endpointIsDeliveryHost(setting.Endpoint, setting) {
+		setting.Endpoint = ""
+		// 位置记录里的 endpoint 已被污染，改用当前生效配置的源站；
+		// 两者描述同一个 bucket，源站地址在物理上是唯一的。
+		_, currentSource, sourceErr := s.readOSSSetting()
+		if sourceErr != nil {
+			return ossSettingValue{}, sourceErr
+		}
+		setting.Endpoint = currentSource.Endpoint
+	}
 	resourceProvider := strings.ToLower(strings.TrimSpace(resource.Provider))
 	resourceMatchesSetting := resourceStorageMatches(setting, resource)
 	setting, err = ossSettingForProvider(setting, firstNonEmpty(resource.Provider, setting.Provider))
 	if err != nil {
 		return ossSettingValue{}, err
 	}
-	setting.Endpoint = firstNonEmpty(resource.Endpoint, setting.Endpoint)
+	// 历史资源曾把 CDN 域名写进 endpoint 快照，导致 S3 SDK 向分发域名签名请求，
+	// 每条读取都走一遍公网 CDN（实测同一对象 4.4s vs 直连 6ms）。
+	// 分发域名只用于对外 URL，不能充当源站；命中时回落到存储位置记录的真实源站。
+	setting.Endpoint = firstNonEmpty(resourceSourceEndpoint(resource.Endpoint, setting), setting.Endpoint)
 	setting.Bucket = firstNonEmpty(resource.Bucket, setting.Bucket)
 	if setting.Provider == volcengineTOSProvider {
 		// 资源不记录地域；平台换地域后旧资源仍按自身域名里的地域签名。
@@ -146,14 +161,49 @@ func (s *Service) userOSSSettingForResource(userID string, resource *model.Resou
 	return ossSettingValue{}, gorm.ErrRecordNotFound
 }
 
+// endpointIsDeliveryHost 判断快照里的 endpoint 是否其实是分发域名而非源站。
+//
+// 历史写入路径曾把 CDN 域名存进 resources.endpoint / resource_objects.endpoint，
+// 于是 S3 客户端把对象请求签名打到 CDN 上：功能上仍能取到字节，但每次读取都要
+// 经过公网 CDN（实测 2~4MB 原图 3.4~5.5s，同对象 MinIO 直连 6ms），缩略图回填
+// 的 20s 单条超时会成批失败。CDN 只负责对外交付，绝不能作为源站。
+//
+// 判定依据是「快照 endpoint 与配置的 CDNBaseURL 同源」：只要是把 CDN 地址当源站
+// 存下来的历史行都会命中，与具体域名无关。
+func endpointIsDeliveryHost(endpoint string, setting ossSettingValue) bool {
+	endpoint = strings.TrimSpace(endpoint)
+	delivery := strings.TrimSpace(setting.CDNBaseURL)
+	if endpoint == "" || delivery == "" {
+		return false
+	}
+	return strings.EqualFold(strings.TrimRight(endpoint, "/"), strings.TrimRight(delivery, "/"))
+}
+
 func resourceStorageMatches(setting ossSettingValue, resource *model.Resource) bool {
 	if resource == nil {
 		return false
 	}
 	setting = normalizeOSSSetting(setting)
+	// 资源快照可能把分发域名当成了 endpoint；比较存储身份前必须折算回源站，
+	// 否则同一位置会被判成「不同存储」，进而错误地丢失该位置的 CDN 分发配置。
+	// 折算为空表示「快照没记录源站」，此时以配置里的源站为准——两者描述同一个 bucket。
+	endpoint := resourceSourceEndpoint(resource.Endpoint, setting)
+	if endpoint == "" {
+		endpoint = setting.Endpoint
+	}
 	return setting.Provider == strings.ToLower(strings.TrimSpace(resource.Provider)) &&
-		setting.Endpoint == strings.TrimRight(strings.TrimSpace(resource.Endpoint), "/") &&
+		setting.Endpoint == strings.TrimRight(strings.TrimSpace(endpoint), "/") &&
 		setting.Bucket == strings.TrimSpace(resource.Bucket)
+}
+
+// resourceSourceEndpoint 把资源快照里的 endpoint 折算成真实源站地址。
+// 快照等于配置的 CDNBaseURL 时，它记录的是分发出口而不是源站，返回空串让调用方
+// 回落到配置里的源站；其余情况原样返回（历史资源可能指向已下线的旧源站）。
+func resourceSourceEndpoint(endpoint string, setting ossSettingValue) string {
+	if endpointIsDeliveryHost(endpoint, setting) {
+		return ""
+	}
+	return endpoint
 }
 
 func ossSettingForProvider(setting ossSettingValue, provider string) (ossSettingValue, error) {
