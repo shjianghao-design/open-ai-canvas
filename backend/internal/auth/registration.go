@@ -140,6 +140,23 @@ func (s *Service) RegistrationEnabled() (bool, error) {
 	return value.Enabled, err
 }
 
+// registrationOpen 用于取码场景的降级判断：首个管理员账号未创建时注册总是开放的。
+// 设置读取失败按关闭处理，宁可退回不发码，也不在读取异常时放宽注册。
+func (s *Service) registrationOpen() bool {
+	count, err := s.repo.UserCount()
+	if err != nil {
+		return false
+	}
+	if count == 0 {
+		return true
+	}
+	enabled, err := s.RegistrationEnabled()
+	if err != nil {
+		return false
+	}
+	return enabled
+}
+
 // AgreementTitleForMessage 只用于错误提示。协议读取失败时不再返回品牌名兜底标题，
 // 否则用户会被要求同意一个后台并不存在的协议名称。
 func (s *Service) AgreementTitleForMessage() string {

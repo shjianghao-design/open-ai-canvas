@@ -9,7 +9,7 @@ import { clearReferralCode, readReferralCode, type AuthView } from "@/lib/auth-e
 import { getAuthSession, invalidateAuthSessionCache, linuxDOLoginURL, login, oidcLoginURL, register, type AuthSettings } from "@/services/api/auth";
 import { ApiError } from "@/services/api/request";
 import { wechatLoginURL } from "@/services/api/wechat";
-import { emptyVerification, loginVerification, registrationVerificationRequired, verificationMethods, type VerificationMethod } from "@/services/api/verification";
+import { emptyVerification, loginVerification, registrationVerificationRequired, verificationMethods, type VerificationMethod, type VerificationPurpose } from "@/services/api/verification";
 import { AuthAgreementDialog, AuthNotice, AuthTabs, LinuxDOIcon, authTabId, authTabPanelId, useAuthAgreement } from "./auth-form-parts";
 
 type LoginMethod = "password" | VerificationMethod;
@@ -22,8 +22,12 @@ export type AuthFormProps = {
     onViewChange: (view: AuthView) => void;
 };
 
-/** 服务端确认账号不存在后进入的补充注册步骤；accountKind 决定账号按用户名还是邮箱创建。 */
-type PendingRegistration = { accountKind: "username" | "email" };
+/**
+ * 服务端确认账号不存在后进入的补充注册步骤；accountKind 决定账号按用户名还是邮箱创建。
+ * fromVerification 表示用户是在登录标签取码时被告知按注册处理，此时手机号已通过验证、
+ * 密码与用户名为新填，提交后直接建号。
+ */
+type PendingRegistration = { accountKind: "username" | "email"; fromVerification?: boolean };
 
 /**
  * 登录注册一体表单：密码登录时账号不存在且允许注册，服务端返回 account_not_registered，
@@ -65,6 +69,9 @@ export function AuthLoginForm({ settings, settingsFailed, onReloadSettings, next
     const registerMethods = settings && verificationRequired ? verificationMethods(settings, "register") : [];
     const registerMethod = chosenRegisterMethod && registerMethods.includes(chosenRegisterMethod) ? chosenRegisterMethod : registerMethods[0];
     const verificationUnavailable = Boolean(pending && verificationRequired && !registerMethod);
+    // 从登录标签取码转入时手机号已通过验证，注册步骤只需补密码与用户名，
+    // 不再重复渲染取码控件（票据已持有，重复取码会触发 60 秒冷却）。
+    const ticketReady = Boolean(pending?.fromVerification && registerVerification.ticket);
     // 验证方式自带邮箱输入时不再重复显示；短信验证时邮箱作为可选或必填的附加信息。
     const showEmailField = Boolean(pending && pending.accountKind === "username" && registerMethod !== "email" && registerMethod !== "sms_email" && !settings?.firstUser);
     const emailRequired = Boolean(settings?.emailRequired);
@@ -112,6 +119,18 @@ export function AuthLoginForm({ settings, settingsFailed, onReloadSettings, next
         setRegisterVerification({ ...emptyVerification });
     };
 
+    // 手机号登录标签下取码时，未注册的号码会被服务端按注册签发。此时把刚拿到的
+    // 票据直接交给注册流程，用户不必重新取码，登录标签也就成了可用的注册入口。
+    const adoptIssuedRegistrationTicket = (issued?: VerificationPurpose, ticket?: string, phone?: string) => {
+        if (issued !== "register" || pending || !canRegister || !ticket || !phone) return;
+        setPending({ accountKind: "username", fromVerification: true });
+        setPassword("");
+        setConfirmPassword("");
+        setEmail("");
+        setRegisterVerification({ ...emptyVerification, ticket, phone });
+        setChosenRegisterMethod("sms");
+    };
+
     const submitLogin = async () => {
         try {
             if (method === "password") await captcha.run((proof) => login({ username: username.trim(), password, autoRegister: canRegister, ...proof }));
@@ -137,7 +156,10 @@ export function AuthLoginForm({ settings, settingsFailed, onReloadSettings, next
         }
         if (password !== confirmPassword) throw new Error(t("auth.register.mismatch"));
         if (verificationRequired && !registerVerification.ticket) throw new Error(t("auth.register.needCode"));
+        if (verificationRequired && !registerVerification.smsCode.trim() && !registerVerification.emailCode.trim()) throw new Error(t("auth.register.needCode"));
         const account = username.trim();
+        // 从登录标签取码转入时不提交用户名，由服务端按已验手机号派生，
+        // 避免把手机号塞进用户名字段再校验一次格式。
         const contactEmail = current.accountKind === "email" ? account : email.trim();
         if (emailRequired && !settings?.firstUser && !contactEmail && !registerVerification.email) throw new Error(t("auth.login.emailRequired"));
         const contact = verificationRequired ? { ...registerVerification, email: registerVerification.email || contactEmail } : { email: contactEmail };
@@ -145,7 +167,7 @@ export function AuthLoginForm({ settings, settingsFailed, onReloadSettings, next
         try {
             const result = await captcha.run((proof) =>
                 register({
-                    username: current.accountKind === "username" ? account : "",
+                    username: current.fromVerification ? "" : current.accountKind === "username" ? account : "",
                     ...contact,
                     password,
                     acceptedTerms: agreementAccepted,
@@ -256,17 +278,22 @@ export function AuthLoginForm({ settings, settingsFailed, onReloadSettings, next
             <div {...(!pending && methods.length > 1 ? { role: "tabpanel", id: authTabPanelId(tabsId), "aria-labelledby": authTabId(tabsId, method) } : {})} className="auth-form-fields">
                 {method === "password" ? (
                     <>
-                        <Input
-                            size="large"
-                            value={username}
-                            onChange={(event) => setUsername(event.target.value)}
-                            aria-label={t("auth.login.account")}
-                            placeholder={t("auth.login.accountPlaceholder")}
-                            autoComplete="username"
-                            required
-                            // 进入补充注册后账号锁定，改账号需要点「修改账号」回到登录。
-                            readOnly={Boolean(pending)}
-                        />
+                        {ticketReady ? (
+                            // 手机号已通过验证：显示锁定的手机号，只补密码，用户名由服务端按手机号派生。
+                            <Input size="large" value={`+86 ${registerVerification.phone}`} readOnly aria-label={t("auth.verification.phone")} className="auth-phone-input" />
+                        ) : (
+                            <Input
+                                size="large"
+                                value={username}
+                                onChange={(event) => setUsername(event.target.value)}
+                                aria-label={t("auth.login.account")}
+                                placeholder={t("auth.login.accountPlaceholder")}
+                                autoComplete="username"
+                                required
+                                // 进入补充注册后账号锁定，改账号需要点「修改账号」回到登录。
+                                readOnly={Boolean(pending)}
+                            />
+                        )}
                         <Input.Password
                             size="large"
                             value={password}
@@ -300,7 +327,7 @@ export function AuthLoginForm({ settings, settingsFailed, onReloadSettings, next
                                         required={emailRequired}
                                     />
                                 ) : null}
-                                {registerMethods.length > 1 ? (
+                                {ticketReady ? null : registerMethods.length > 1 ? (
                                     <AuthTabs
                                         id={`${tabsId}-register`}
                                         label={t("auth.register.method")}
@@ -313,7 +340,20 @@ export function AuthLoginForm({ settings, settingsFailed, onReloadSettings, next
                                         }}
                                     />
                                 ) : null}
-                                {registerMethod ? <VerificationFields key={registerMethod} purpose="register" method={registerMethod} value={registerVerification} onChange={setRegisterVerification} disabled={submitting} captcha={captcha} /> : null}
+                                {ticketReady ? (
+                                    <Input
+                                        size="large"
+                                        value={registerVerification.smsCode}
+                                        onChange={(event) => setRegisterVerification({ ...registerVerification, smsCode: event.target.value })}
+                                        aria-label={t("auth.verification.smsCode")}
+                                        placeholder={t("auth.verification.smsCode")}
+                                        autoComplete="one-time-code"
+                                        inputMode="numeric"
+                                        maxLength={6}
+                                        required
+                                        autoFocus
+                                    />
+                                ) : registerMethod ? <VerificationFields key={registerMethod} purpose="register" method={registerMethod} value={registerVerification} onChange={setRegisterVerification} disabled={submitting} captcha={captcha} /> : null}
                             </>
                         ) : (
                             <div className="auth-form-aside">
@@ -324,7 +364,7 @@ export function AuthLoginForm({ settings, settingsFailed, onReloadSettings, next
                         )}
                     </>
                 ) : (
-                    <VerificationFields key={method} purpose="login" method={method} value={verification} onChange={setVerification} disabled={submitting} captcha={captcha} />
+                    <VerificationFields key={method} purpose="login" method={method} value={verification} onChange={setVerification} disabled={submitting} captcha={captcha} onIssued={adoptIssuedRegistrationTicket} />
                 )}
             </div>
             {captcha.widget}

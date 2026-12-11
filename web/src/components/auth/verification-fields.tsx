@@ -15,6 +15,7 @@ export function VerificationFields({
     disabled = false,
     password,
     captcha,
+    onIssued,
 }: {
     purpose: VerificationPurpose;
     method: VerificationMethod;
@@ -23,6 +24,8 @@ export function VerificationFields({
     disabled?: boolean;
     password?: string;
     captcha?: AuthCaptchaController;
+    /** 取码成功后回传票据的实际用途、票据与目标手机号；用途与请求的 purpose 不同时说明服务端改判了场景。 */
+    onIssued?: (purpose: VerificationPurpose, ticket: string, phone: string) => void;
 }) {
     const { message } = App.useApp();
     const { t } = useTranslation();
@@ -68,6 +71,8 @@ export function VerificationFields({
             onChange({ ...value, email: email ? value.email.trim().toLowerCase() : "", phone: sms ? value.phone.trim() : "", emailCode: "", smsCode: "", ticket: result.ticket });
             setRemaining(result.retryAfter);
             message.success(purpose === "login" ? t("auth.verification.sentLogin") : t("auth.verification.sent"));
+            // 未注册的手机号在登录标签取码时，服务端按注册签发：提示调用方转注册流程。
+            onIssued?.(result.purpose ?? purpose, result.ticket, sms ? value.phone.trim() : "");
         } catch (error) {
             if (error instanceof CaptchaCancelledError || !mounted.current || targetRef.current !== targetKey) return;
             message.error(error instanceof Error ? error.message : t("auth.verification.sendFailed"));

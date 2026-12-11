@@ -14,6 +14,7 @@ import (
 	"time"
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/repository"
+	"yingce/backend/internal/sms"
 
 	"yingce/backend/internal/model"
 
@@ -175,8 +176,9 @@ func (s *Service) Register(req RegisterRequest) (*AuthSessionResult, error) {
 	}
 	username := NormalizeUsername(req.Username)
 	email := NormalizeEmail(req.Email)
-	// 一体表单用邮箱作账号时不提交用户名，加锁后再按邮箱前缀生成。
-	generateUsername := username == "" && email != ""
+	// 一体表单用邮箱作账号时不提交用户名，加锁后再按邮箱前缀生成；
+	// 手机号注册同理，用手机号派生用户名，登录标签取码后即可完成建号。
+	generateUsername := username == "" && (email != "" || strings.TrimSpace(req.Phone) != "")
 	if !generateUsername {
 		if err := ValidateUsername(username); err != nil {
 			return nil, err
@@ -248,8 +250,14 @@ func (s *Service) Register(req RegisterRequest) (*AuthSessionResult, error) {
 		}
 	}
 	if generateUsername {
-		if username, err = s.usernameFromEmail(email); err != nil {
-			return nil, err
+		if email != "" {
+			if username, err = s.usernameFromEmail(email); err != nil {
+				return nil, err
+			}
+		} else {
+			if username, err = s.usernameFromPhone(strings.TrimSpace(req.Phone)); err != nil {
+				return nil, err
+			}
 		}
 	}
 	displayName := NormalizeDisplayName(req.DisplayName, username)
@@ -453,6 +461,32 @@ func (s *Service) usernameFromEmail(email string) (string, error) {
 	}
 	for len(base) < 3 {
 		base += "0"
+	}
+	candidate := base
+	for attempt := 0; attempt < 20; attempt++ {
+		if attempt > 0 {
+			candidate = base + "-" + RandomToken()[:6]
+		}
+		if _, err := s.repo.UserByUsername(candidate); errors.Is(err, gorm.ErrRecordNotFound) {
+			return candidate, nil
+		} else if err != nil {
+			return "", err
+		}
+	}
+	return "", kernel.NewAppError(409, "无法生成可用的用户名，请改用用户名注册")
+}
+
+// usernameFromPhone 用手机号派生用户名：纯数字 11 位符合用户名校验规则，
+// 冲突时追加随机后缀。手机号注册不再要求用户额外想一个用户名。
+func (s *Service) usernameFromPhone(phone string) (string, error) {
+	normalized, err := sms.NormalizePhone(phone)
+	if err != nil {
+		return "", err
+	}
+	// NormalizePhone 返回 +86 前缀形态，用户名只保留数字。
+	base := strings.TrimPrefix(normalized, "+86")
+	if len(base) < 3 {
+		return "", kernel.BadAuthRequest("手机号格式不正确")
 	}
 	candidate := base
 	for attempt := 0; attempt < 20; attempt++ {

@@ -30,6 +30,10 @@ type VerificationTicket struct {
 	Ticket     string `json:"ticket"`
 	ExpiresIn  int    `json:"expiresIn"`
 	RetryAfter int    `json:"retryAfter"`
+	// Purpose 是票据的实际用途，可能与请求的 purpose 不同：未注册的手机号在
+	// 登录标签取码时，服务端会按注册签发。前端据此把验证码交给注册接口，
+	// 而不是提交给必然失败的验证码登录接口。
+	Purpose string `json:"purpose"`
 }
 type VerificationConfirm struct {
 	CaptchaProof
@@ -93,23 +97,11 @@ func (s *Service) StartVerification(ctx context.Context, actor *model.User, req 
 		if !enabled {
 			return nil, kernel.NewAppError(503, "邮件服务未启用")
 		}
-		if req.Purpose == "register" {
-			if err := s.validateRegistrationEmailDomain(email); err != nil {
-				return nil, err
-			}
-		}
 	}
 	if req.Method == "sms" || req.Method == "sms_email" {
 		phone, err = sms.NormalizePhone(req.Phone)
 		if err != nil {
 			return nil, err
-		}
-		enabled, err := s.smsAvailable(req.Purpose)
-		if err != nil {
-			return nil, err
-		}
-		if !enabled {
-			return nil, kernel.NewAppError(503, "此场景短信服务未启用")
 		}
 	}
 	userID := ""
@@ -122,8 +114,16 @@ func (s *Service) StartVerification(ctx context.Context, actor *model.User, req 
 		}
 		userID = actor.ID
 	}
-	// Existing, active, verified contacts only. Responses do not disclose whether
-	// an account exists; unknown accounts receive an unusable, equally shaped ticket.
+	// Existing, active, verified contacts bind the ticket to that account so the
+	// same code cannot be replayed against a different user.
+	//
+	// Unknown phone numbers used to receive an unusable ticket while nothing was
+	// sent, which made phone registration unreachable: the login tab is the only
+	// SMS entry, so a brand-new phone number could never obtain a code. When
+	// registration is open we now issue a registration-shaped ticket for SMS. The
+	// email path keeps its previous behaviour; password login already exposes an
+	// explicit account_not_registered hand-off for it.
+	purpose := req.Purpose
 	if req.Purpose == "login" {
 		var user *model.User
 		if email != "" {
@@ -134,11 +134,33 @@ func (s *Service) StartVerification(ctx context.Context, actor *model.User, req 
 		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, err
 		}
-		if err == nil && user.Status == model.UserStatusActive && ((email != "" && user.EmailVerifiedAt != nil) || (phone != "" && user.PhoneVerifiedAt != nil)) {
+		exists := err == nil
+		known := exists && user.Status == model.UserStatusActive && ((email != "" && user.EmailVerifiedAt != nil) || (phone != "" && user.PhoneVerifiedAt != nil))
+		if known {
 			userID = user.ID
+		} else if !exists && phone != "" && email == "" && p.allows("register", req.Method) && s.registrationOpen() {
+			// Only a genuinely unused number becomes a registration ticket. A number
+			// already bound to an account must never take this path: it would fail
+			// contactAvailable and read as "该手机号已被使用" to its own owner.
+			purpose = "register"
 		}
 	}
-	if req.Purpose != "login" {
+	// The effective scene decides which policy gates and which template are used.
+	if purpose == "register" && email != "" {
+		if err := s.validateRegistrationEmailDomain(email); err != nil {
+			return nil, err
+		}
+	}
+	if req.Method == "sms" || req.Method == "sms_email" {
+		enabled, err := s.smsAvailable(purpose)
+		if err != nil {
+			return nil, err
+		}
+		if !enabled {
+			return nil, kernel.NewAppError(503, "此场景短信服务未启用")
+		}
+	}
+	if purpose != "login" {
 		if err := s.contactAvailable(email, phone, userID); err != nil {
 			return nil, err
 		}
@@ -148,7 +170,7 @@ func (s *Service) StartVerification(ctx context.Context, actor *model.User, req 
 		return nil, err
 	}
 	now := time.Now()
-	v := &model.AuthVerification{ID: kernel.NewID(), TokenHash: HashToken(hex.EncodeToString(secret)), Purpose: req.Purpose, Method: req.Method, UserID: userID, Email: email, Phone: phone, PolicyHash: p.hash(), CreatedAt: now, ExpiresAt: now.Add(10 * time.Minute)}
+	v := &model.AuthVerification{ID: kernel.NewID(), TokenHash: HashToken(hex.EncodeToString(secret)), Purpose: purpose, Method: req.Method, UserID: userID, Email: email, Phone: phone, PolicyHash: p.hash(), CreatedAt: now, ExpiresAt: now.Add(10 * time.Minute)}
 	var emailCode, smsCode string
 	if email != "" {
 		emailCode, err = randomNumericCode(6)
@@ -188,12 +210,12 @@ func (s *Service) StartVerification(ctx context.Context, actor *model.User, req 
 		}
 		return nil, err
 	}
-	ticket := &VerificationTicket{Ticket: v.ID + "." + hex.EncodeToString(secret), ExpiresIn: 600, RetryAfter: 60}
-	if req.Purpose == "login" && userID == "" {
+	ticket := &VerificationTicket{Ticket: v.ID + "." + hex.EncodeToString(secret), ExpiresIn: 600, RetryAfter: 60, Purpose: purpose}
+	if purpose == "login" && userID == "" {
 		return ticket, nil
 	}
 	if phone != "" {
-		if err := s.sms.SendCode(ctx, req.Purpose, phone, smsCode); err != nil {
+		if err := s.sms.SendCode(ctx, purpose, phone, smsCode); err != nil {
 			return nil, err
 		}
 	}
@@ -203,7 +225,7 @@ func (s *Service) StartVerification(ctx context.Context, actor *model.User, req 
 			return nil, err
 		}
 		setting = resolveEmailSender(setting, s.host.BrandName())
-		rendered, err := codeMail(emailtpl.CodeEmail{Brand: setting.FromName, Heading: verificationHeading(req.Purpose), Intro: "你正在" + setting.FromName + "进行" + verificationHeading(req.Purpose) + "。请在页面中输入下方验证码完成身份验证。", Code: emailCode, TTLMinutes: 10, Recipient: email})
+		rendered, err := codeMail(emailtpl.CodeEmail{Brand: setting.FromName, Heading: verificationHeading(purpose), Intro: "你正在" + setting.FromName + "进行" + verificationHeading(purpose) + "。请在页面中输入下方验证码完成身份验证。", Code: emailCode, TTLMinutes: 10, Recipient: email})
 		if err != nil {
 			return nil, err
 		}
