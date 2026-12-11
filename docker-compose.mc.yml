@@ -55,6 +55,8 @@ services:
       # Host Updater 的 Unix Socket。只读挂载：容器内只需要 dial 它，
       # 不需要写。路径必须与 CANVAS_UPDATER_SOCKET 一致。
       - /run/mc-v1-updater:/run/mc-v1-updater:ro
+      # 上游 v1.9.x 起后端读取前端产物渲染首页（SEO/首屏），缺此挂载 GET / 返回 503。
+      - mc-web-data:/srv/web:ro
     networks:
       mc-net:
       canvas-shared:
