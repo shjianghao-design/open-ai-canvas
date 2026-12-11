@@ -1,3 +1,43 @@
+## v1.9.2-mc-r1
+
+合并上游 v1.9.2（`cbe3004ee`）到多商户定制线。基线为 v1.8.7.2，上游 146 提交 /
+2996 文件、定制线 113 提交，18 处冲突全部人工解决。
+
+### 数据库迁移：编号二次撞号
+
+上游 v1.9.2 新增的官方迁移正好占用 111-126，与定制线原有的 111-124 完全重叠。
+`schema_migrations` 以 version 为主键，撞号不会报错而是静默错乱——官方迁移会被判定
+「已应用」跳过，对应列永远补不上。
+
+- 官方 111-126 保留原号；定制线顺延到 **127-140**，`CurrentSchemaVersion = 140`
+- 新增 `relocateLegacyCustomLedger`：识别生产库 111-124 旧账本后归档到
+  `schema_migrations_legacy_custom`，再按新编号重跑，可重复执行
+- 三种库都不会误触发：全新库、未升级单租户库（111 是官方名称）、已归档重跑的库
+
+### 缩略图
+
+改用上游 `ThumbnailObjectKey`（原键 + `.thumb-v1.jpg`）。与旧实现（去扩展名 +
+`.thumb.jpg`）命名不同，**上线后存量缩略图会全部 404**，需重置 `thumbnail_status`
+触发后台重建。
+
+### 保持的定制能力
+
+- 侧边栏 `/workflows` 入口、画布顶栏「另存为工作流模板」
+- `user-data-sync` 保留 `mediaRecoveryAttempts` 限流，同时采用上游 `editVersions` 解构
+- 多商户六表、代理商折扣链路、模特库资产层
+
+### 构建修复
+
+`Dockerfile` 与 `backend/Dockerfile` 的 `# syntax=docker/dockerfile:1.7` 在自动合并中
+被剥离。两文件均依赖 `RUN --mount=type=cache` 与 `COPY --chmod`，缺少该指令会导致
+构建失败，已恢复并加注释说明不可删除。
+
+### 顺带修复
+
+`migrateMerchantTenancyBase` 的回填语句硬引用 `users.created_at`，在缺少该列的历史库
+快照上会失败。改为按列存在性选择 `COALESCE(u.created_at, …)` 或
+`CURRENT_TIMESTAMP`，真实库语义不变。
+
 ## v1.8.7.2-mc-r9
 
 修复 MCP 开关语义并固化 mc 栈配置，消除"服务器本地修改被在线更新覆盖"的隐患。
