@@ -16,9 +16,15 @@ import (
 
 // CurrentSchemaVersion 是程序支持的最高 schema 版本。
 //
-// 122 = 上游 1.8.7.2 主线 110 + 多商户 12 个迁移（111-122）。
-// 多商户功能最初占用 75-86，与上游 1.8.7.2 的 75-86 撞号；合并后统一顺延到 111 之后。
-const CurrentSchemaVersion int64 = 124
+// 140 = 上游 v1.9.2 主线 126 + 定制线 14 个迁移（127-140）。
+//
+// 编号沿革（改动前务必读一遍，这里是踩过两次的坑）：
+//   - 多商户功能最初占用 75-86，与上游 1.8.7.2 的 75-86 撞号 → 顺延到 111-122；
+//   - 合并上游 v1.9.2 时，官方新增迁移正好也是 111-126，与定制线 111-124 二次撞号，
+//     生产库账本里 111-124 记的是定制线的名称 → 再顺延到 127-140。
+//
+// 旧库账本由 relocateLegacyCustomLedger 在迁移前归档清理，两轮撞号都已覆盖。
+const CurrentSchemaVersion int64 = 140
 
 const baselineSchemaChecksum = "sha256:open-ai-canvas-schema-v1-20260830"
 const schemaMigrationAppliedAtIndexChecksum = "sha256:schema-migrations-applied-at-index-v2-20260830"
@@ -403,17 +409,101 @@ var schemaMigrations = []migration{
 		}
 		return reconcileAgentStorageUsage(tx)
 	}},
+	// 以下 16 项是上游 v1.9.2 新增迁移，编号 111-126 原样保留（官方线自己的编号空间）。
+	{version: 111, name: "redeem_batch_limits_and_capability_pools", checksum: "sha256:redeem-batch-limits-and-capability-pools-v111-20261125", apply: migrateRedeemBatchLimitsAndCapabilityPools},
+	{version: 112, name: "drama_cast_category", checksum: "sha256:drama-cast-category-v112", apply: func(tx *gorm.DB) error {
+		if !tx.Migrator().HasTable(&model.DramaCast{}) || tx.Migrator().HasColumn(&model.DramaCast{}, "Category") {
+			return nil
+		}
+		return tx.Migrator().AddColumn(&model.DramaCast{}, "Category")
+	}},
+	{version: 113, name: "drama_episode_rewrite_review", checksum: "sha256:drama-episode-rewrite-review-v113", apply: func(tx *gorm.DB) error {
+		if !tx.Migrator().HasColumn(&model.DramaEpisode{}, "RewriteReviewRequired") {
+			if err := tx.Migrator().AddColumn(&model.DramaEpisode{}, "RewriteReviewRequired"); err != nil {
+				return err
+			}
+		}
+		if !tx.Migrator().HasColumn(&model.DramaJob{}, "RunWhilePaused") {
+			return tx.Migrator().AddColumn(&model.DramaJob{}, "RunWhilePaused")
+		}
+		return nil
+	}},
+	{version: 114, name: "api_log_protocol_snapshot", checksum: "sha256:api-log-protocol-snapshot-v114", apply: migrateAPILogProtocol},
+	{version: 115, name: "drama_episode_novel_dialogue_mode", checksum: "sha256:drama-episode-novel-dialogue-mode-v115", apply: func(tx *gorm.DB) error {
+		if tx.Migrator().HasColumn(&model.DramaEpisode{}, "NovelDialogueMode") {
+			return nil
+		}
+		return tx.Migrator().AddColumn(&model.DramaEpisode{}, "NovelDialogueMode")
+	}},
+	{version: 116, name: "drama_episode_source_windows", checksum: "sha256:drama-episode-source-windows-v116", apply: func(tx *gorm.DB) error {
+		if tx.Migrator().HasColumn(&model.DramaEpisode{}, "SourceWindowsJSON") {
+			return nil
+		}
+		return tx.Migrator().AddColumn(&model.DramaEpisode{}, "SourceWindowsJSON")
+	}},
+	{version: 117, name: "drama_settings_presets", checksum: "sha256:drama-settings-presets-v117", apply: func(tx *gorm.DB) error {
+		return tx.AutoMigrate(&model.DramaSettingsPreset{})
+	}},
+	{version: 118, name: "drama_video_edit_points", checksum: "sha256:drama-video-edit-points-v118", apply: func(tx *gorm.DB) error {
+		for _, column := range []struct {
+			entity any
+			field  string
+		}{{&model.DramaSegment{}, "PromptContentDurationMs"}, {&model.DramaSegment{}, "VideoContentDurationMs"}, {&model.DramaTake{}, "ContentDurationMs"}} {
+			if !tx.Migrator().HasColumn(column.entity, column.field) {
+				if err := tx.Migrator().AddColumn(column.entity, column.field); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	}},
+	{version: 119, name: "creative_mcp_market_templates", checksum: "sha256:creative-mcp-market-templates-v119", apply: seedCreativeMCPMarketTemplates},
+	{version: 120, name: "drama_batch_pipeline", checksum: "sha256:drama-batch-pipeline-v120", apply: func(tx *gorm.DB) error {
+		for _, field := range []struct {
+			entity any
+			name   string
+		}{
+			{&model.DramaJob{}, "AutoRetry"}, {&model.DramaJob{}, "RetryLimit"}, {&model.DramaJob{}, "NextRetryAt"},
+			{&model.DramaEpisode{}, "Passthrough"}, {&model.DramaShot{}, "SourceNumber"}, {&model.DramaShot{}, "DeleteAfter"}, {&model.DramaSegment{}, "ReferenceOrderJSON"},
+		} {
+			if !tx.Migrator().HasColumn(field.entity, field.name) {
+				if err := tx.Migrator().AddColumn(field.entity, field.name); err != nil {
+					return err
+				}
+			}
+		}
+		if !tx.Migrator().HasIndex(&model.DramaShot{}, "DeleteAfter") {
+			return tx.Migrator().CreateIndex(&model.DramaShot{}, "DeleteAfter")
+		}
+		return nil
+	}},
+	{version: 121, name: "discover_canvases", checksum: "sha256:discover-canvases-v121-20261205", apply: func(tx *gorm.DB) error {
+		return tx.AutoMigrate(&model.DiscoverCanvas{}, &model.DiscoverCanvasLike{}, &model.DiscoverCanvasClone{})
+	}},
+	{version: 122, name: "resource_objects", checksum: "sha256:resource-objects-v122", apply: migrateResourceObjects},
+	{version: 123, name: "canvas_transfer", checksum: "sha256:canvas-transfer-v123", apply: migrateCanvasTransfer},
+	{version: 124, name: "task_resource_references", checksum: "sha256:task-resource-references-v124", apply: migrateTaskResourceReferences},
+	{version: 125, name: "payment_reconciliation_bill_import", checksum: "sha256:payment-reconciliation-bill-import-v125", apply: migratePaymentReconciliationBillImport},
+	{version: 126, name: "database_backup_jobs", checksum: "sha256:database-backup-jobs-v126", apply: func(tx *gorm.DB) error {
+		return tx.AutoMigrate(&model.DatabaseBackup{})
+	}},
 
-	// 以下 12 项是多商户栈（mc）专属迁移，合并上游 1.8.7.2 后统一顺延编号。
+	// 以下 14 项是定制线（mc）专属迁移，合并上游 v1.9.2 后统一顺延到 127-140。
 	//
-	// 它们在 1.7.2 多商户分支上原占用 75-86，与上游 1.8.7.2 的 75-86 完全撞号
-	// （上游同名区间是 user_groups_pricing_currency … ark_asset_groups）。
+	// 编号沿革（改这里之前务必读完，同一类坑已经踩过两次）：
+	//   - 第一轮：多商户功能最初占用 75-86，与上游 v1.8.7.2 的 75-86 完全撞号
+	//     （上游同名区间是 user_groups_pricing_currency … ark_asset_groups），顺延到 111-122。
+	//   - 第二轮：合并上游 v1.9.2 时，官方新增迁移正好也是 111-126，与定制线 111-124 二次撞号，
+	//     而生产库账本里 111-124 记的是定制线名称 → 再顺延到 127-140。
+	//
 	// schema_migrations 以 version 为主键：若沿用旧编号，上游迁移会因「已应用」被跳过，
-	// 或校验和/名称不匹配导致启动直接失败。因此整体顺延到 111-122，checksum 同步改。
-	// 旧库（记录着 75-86 商户账本）由 relocateLegacyMerchantLedger 在迁移前归档清理。
-	{version: 111, name: "canvas_workflow_templates", checksum: "sha256:canvas-workflow-templates-v111-20261027", apply: migrateCanvasWorkflowTemplates},
-	{version: 112, name: "canvas_workflow_versioning", checksum: "sha256:canvas-workflow-versioning-v112-20261027", apply: migrateCanvasWorkflowVersioning},
-	{version: 113, name: "canvas_workflow_catalog_metadata", checksum: "sha256:canvas-workflow-catalog-metadata-v113-20261027", apply: func(tx *gorm.DB) error {
+	// 或校验和/名称不匹配导致启动直接失败；更糟的是静默错乱——主线 111 先落库后，
+	// 定制的 111 会被判定已应用而跳过，商户表永远建不出来，直到第一次访问接口才炸。
+	// 旧库账本（记录着 75-86 与 111-124 两代定制编号）由 relocateLegacyMerchantLedger 与
+	// relocateLegacyCustomLedger 在迁移前分别归档清理，两轮撞号都已覆盖。
+	{version: 127, name: "canvas_workflow_templates", checksum: "sha256:canvas-workflow-templates-v127-20261027", apply: migrateCanvasWorkflowTemplates},
+	{version: 128, name: "canvas_workflow_versioning", checksum: "sha256:canvas-workflow-versioning-v128-20261027", apply: migrateCanvasWorkflowVersioning},
+	{version: 129, name: "canvas_workflow_catalog_metadata", checksum: "sha256:canvas-workflow-catalog-metadata-v129-20261027", apply: func(tx *gorm.DB) error {
 		if err := tx.AutoMigrate(&model.CanvasWorkflowTemplate{}, &model.CanvasWorkflowVersion{}, &model.CanvasWorkflowCoverDraft{}); err != nil {
 			return err
 		}
@@ -424,8 +514,8 @@ var schemaMigrations = []migration{
 			SET description = COALESCE(NULLIF(description, ''), (SELECT description FROM canvas_workflow_templates WHERE canvas_workflow_templates.id = canvas_workflow_versions.template_id))
 			WHERE COALESCE(description, '') = ''`).Error
 	}},
-	// 冷备：官方线已用到 77，本项从自有分支前移，编号顺延到 78。
-	{version: 114, name: "resource_cold_backup", checksum: "sha256:resource-cold-backup-v114-20261022", apply: func(tx *gorm.DB) error {
+	// 冷备：官方线已用到 77，本项从自有分支前移，编号顺延到 130。
+	{version: 130, name: "resource_cold_backup", checksum: "sha256:resource-cold-backup-v130-20261022", apply: func(tx *gorm.DB) error {
 		// AutoMigrate 只补新列，不改动既有列定义；resources 表新增 cold_backup_status。
 		return tx.AutoMigrate(&model.Resource{})
 	}},
@@ -433,8 +523,8 @@ var schemaMigrations = []migration{
 	// 全新安装生效：存量库的 revision 已 >1，ensureOneBuiltinCanvasWorkflow 出于
 	// 保护管理员改动不会再覆盖，模板详情会一直指向已不存在的 .png 而整片空白。
 	// 这里只做机械的路径改写，不改动任何提示词、参数或布局。
-	{version: 115, name: "canvas_workflow_sample_assets_webp", checksum: "sha256:canvas-workflow-sample-assets-webp-v115-20261028", apply: migrateCanvasWorkflowSampleAssetsToWebP},
-	// 以下 7 个是多商户栈（mc）专属迁移。
+	{version: 131, name: "canvas_workflow_sample_assets_webp", checksum: "sha256:canvas-workflow-sample-assets-webp-v131-20261028", apply: migrateCanvasWorkflowSampleAssetsToWebP},
+	// 以下 7 项是多商户栈（mc）专属迁移。
 	//
 	// 版本号从 80 起：多商户分支最初占用 62-67，与主线 62-67（drama_* / storage_products /
 	// resource_offload_jobs / drama_segment_mode / referral_center）撞号。撞号的后果不是
@@ -442,24 +532,22 @@ var schemaMigrations = []migration{
 	// 62 会被判定「已应用」直接跳过，商户表永远建不出来，启动时 CurrentSchemaVersion 校验
 	// 却因为 MAX(version) 达标而放行，直到第一次访问商户接口才炸 relation does not exist。
 	// 因此必须跳到主线尾部之后重新编号，且 checksum 同步改，避免旧库把新版本当成已应用。
-	{version: 116, name: "merchant_tenancy_base", checksum: "sha256:merchant-tenancy-base-v116-20261102", apply: migrateMerchantTenancyBase},
-	{version: 117, name: "merchant_product_offering", checksum: "sha256:merchant-product-offering-v117-20261102", apply: migrateMerchantProductOffering},
-	{version: 118, name: "merchant_commission_ledger", checksum: "sha256:merchant-commission-ledger-v118-20261102", apply: migrateMerchantCommissionLedger},
-	{version: 119, name: "merchant_reconciliation_result", checksum: "sha256:merchant-reconciliation-result-v119-20261102", apply: migrateMerchantReconciliation},
-	{version: 120, name: "merchant_agent_program", checksum: "sha256:merchant-agent-program-v120-20261102", apply: migrateMerchantAgent},
-	{version: 121, name: "merchant_site_domain_global", checksum: "sha256:merchant-site-domain-global-v121-20261102", apply: migrateMerchantSiteDomainGlobal},
-	{version: 122, name: "merchant_site_custom_domain", checksum: "sha256:merchant-site-custom-domain-v122-20261104", apply: migrateMerchantSiteCustomDomain},
-	// 123 是模特库基础层（来源署名 + 参考图条目），已于生产上线，checksum 必须与生产账本
-	// 逐字一致；改动它会让已升级的库在启动校验时报「校验和不一致」而拒绝启动。
-	{version: 123, name: "portrait_library", checksum: "sha256:portrait-library-v123-20261119", apply: func(tx *gorm.DB) error {
-		// 站点级模特库：只建新表；图片文件在数据目录 portrait-library/ 下。
-		// 与姿势库（v85）结构同源，维度换成年龄段 / 性别 / 取景。
+	{version: 132, name: "merchant_tenancy_base", checksum: "sha256:merchant-tenancy-base-v132-20261102", apply: migrateMerchantTenancyBase},
+	{version: 133, name: "merchant_product_offering", checksum: "sha256:merchant-product-offering-v133-20261102", apply: migrateMerchantProductOffering},
+	{version: 134, name: "merchant_commission_ledger", checksum: "sha256:merchant-commission-ledger-v134-20261102", apply: migrateMerchantCommissionLedger},
+	{version: 135, name: "merchant_reconciliation_result", checksum: "sha256:merchant-reconciliation-result-v135-20261102", apply: migrateMerchantReconciliation},
+	{version: 136, name: "merchant_agent_program", checksum: "sha256:merchant-agent-program-v136-20261102", apply: migrateMerchantAgent},
+	{version: 137, name: "merchant_site_domain_global", checksum: "sha256:merchant-site-domain-global-v137-20261102", apply: migrateMerchantSiteDomainGlobal},
+	{version: 138, name: "merchant_site_custom_domain", checksum: "sha256:merchant-site-custom-domain-v138-20261104", apply: migrateMerchantSiteCustomDomain},
+	// 139 是模特库基础层（来源署名 + 参考图条目）。与姿势库（v85）结构同源，
+	// 维度换成年龄段 / 性别 / 取景；图片文件在数据目录 portrait-library/ 下。
+	{version: 139, name: "portrait_library", checksum: "sha256:portrait-library-v139-20261119", apply: func(tx *gorm.DB) error {
 		return tx.AutoMigrate(&model.PortraitLibrarySource{}, &model.PortraitLibraryItem{})
 	}},
-	// 124 是 L2 资产层：给条目补上反推描述、衍生变体与谱系列。
-	// 与 123 分成两步，是因为 123 已存在于生产账本；把两者合并会让生产库的 123 记录
-	// 找不到对应计划条目，而 124 又重复建表，最终卡在迁移账本校验上。
-	{version: 124, name: "portrait_library_assets", checksum: "sha256:portrait-library-assets-v124-20261210", apply: migratePortraitLibraryAssets},
+	// 140 是 L2 资产层：给条目补上反推描述、衍生变体与谱系列。
+	// 与 139 分成两步，是因为 139 已存在于生产账本；把两者合并会让生产库的 139 记录
+	// 找不到对应计划条目，而 140 又重复建表，最终卡在迁移账本校验上。
+	{version: 140, name: "portrait_library_assets", checksum: "sha256:portrait-library-assets-v140-20261210", apply: migratePortraitLibraryAssets},
 }
 
 // migratePortraitLibraryAssets 给模特库补上资产层：反推描述、衍生变体与谱系。
@@ -469,6 +557,87 @@ var schemaMigrations = []migration{
 // 因为无法区分存量条目里哪部分是导入包、哪部分是管理员逐张上传的，猜错会污染溯源。
 func migratePortraitLibraryAssets(tx *gorm.DB) error {
 	return tx.AutoMigrate(&model.PortraitLibraryItem{})
+}
+
+func migratePaymentReconciliationBillImport(tx *gorm.DB) error {
+	for _, change := range []struct {
+		entity any
+		fields []string
+	}{
+		{&model.PaymentReconciliationRun{}, []string{"BillImportedAt", "AttemptID"}},
+		{&model.PaymentReconciliationItem{}, []string{"ProviderPaidAt", "CheckedAt"}},
+	} {
+		if !tx.Migrator().HasTable(change.entity) {
+			if err := tx.AutoMigrate(change.entity); err != nil {
+				return err
+			}
+			continue
+		}
+		for _, field := range change.fields {
+			if !tx.Migrator().HasColumn(change.entity, field) {
+				if err := tx.Migrator().AddColumn(change.entity, field); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	// These external identifiers are never used as database lookup keys.
+	if err := tx.Exec("DROP INDEX IF EXISTS idx_payment_reconciliation_items_merchant_order_no").Error; err != nil {
+		return err
+	}
+	if err := tx.Exec("DROP INDEX IF EXISTS idx_payment_reconciliation_items_provider_trade_no").Error; err != nil {
+		return err
+	}
+	if tx.Dialector.Name() != "postgres" {
+		return nil
+	}
+	return tx.Exec(`ALTER TABLE payment_reconciliation_items
+		ALTER COLUMN merchant_order_no TYPE text,
+		ALTER COLUMN provider_trade_no TYPE text,
+		ALTER COLUMN currency TYPE text`).Error
+}
+
+func migrateRedeemBatchLimitsAndCapabilityPools(tx *gorm.DB) error {
+	for _, change := range []struct {
+		entity  any
+		columns []string
+	}{
+		{&model.RedeemBatch{}, []string{"one_per_user", "allowed_capability"}},
+		{&model.CreditAccount{}, []string{"image_available_microcredits", "image_reserved_microcredits", "video_available_microcredits", "video_reserved_microcredits"}},
+		{&model.BillingOrder{}, []string{"image_reserved_microcredits", "video_reserved_microcredits", "image_actual_microcredits", "video_actual_microcredits"}},
+	} {
+		if !tx.Migrator().HasTable(change.entity) {
+			if err := tx.AutoMigrate(change.entity); err != nil {
+				return err
+			}
+			continue
+		}
+		for _, column := range change.columns {
+			if !tx.Migrator().HasColumn(change.entity, column) {
+				if err := tx.Migrator().AddColumn(change.entity, column); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	if !tx.Migrator().HasTable(&model.RedeemCode{}) {
+		return tx.AutoMigrate(&model.RedeemCode{})
+	}
+	if !tx.Migrator().HasIndex(&model.RedeemCode{}, "idx_redeem_codes_batch_status_user") {
+		return tx.Migrator().CreateIndex(&model.RedeemCode{}, "idx_redeem_codes_batch_status_user")
+	}
+	return nil
+}
+
+func migrateAPILogProtocol(tx *gorm.DB) error {
+	for _, column := range []string{"ProtocolPluginID", "ProtocolPluginName", "ProtocolPluginVersion", "ProtocolProviderID"} {
+		if !tx.Migrator().HasColumn(&model.ApiCallLog{}, column) {
+			if err := tx.Migrator().AddColumn(&model.ApiCallLog{}, column); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 func migrateAPILogGenerationContent(tx *gorm.DB) error {
@@ -805,6 +974,7 @@ var yingceSchemaMigrations = []migration{
 		return tx.AutoMigrate(&model.OfficialAssetRecommendation{}, &model.OfficialAsset{})
 	}},
 	{version: 4, name: "official_recommendation_consent", checksum: "sha256:official-recommendation-consent-v64-20261031", apply: func(tx *gorm.DB) error { return tx.AutoMigrate(&model.OfficialAssetRecommendation{}) }},
+	{version: 5, name: "membership_cards", checksum: "sha256:yingce-membership-cards-v1", apply: migrateMembershipCards},
 }
 
 // migrateDramaCastVoiceLooks 为短剧设定补角色声音（声音库条目与样本音频）和造型（所属角色、造型名、默认适用章节）。
@@ -1358,6 +1528,9 @@ func MigrateSchema(db *gorm.DB) error {
 			return err
 		}
 		if err := relocateLegacyMerchantLedger(tx); err != nil {
+			return err
+		}
+		if err := relocateLegacyCustomLedger(tx); err != nil {
 			return err
 		}
 		plan, err := migrationsForDatabase(tx)

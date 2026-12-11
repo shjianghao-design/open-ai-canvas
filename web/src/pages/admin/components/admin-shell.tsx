@@ -21,6 +21,7 @@ import {
     Infinity as InfinityIcon,
     KeyRound,
     Layers3,
+    LayoutGrid,
     LibraryBig,
     LogIn,
     MailSearch,
@@ -53,7 +54,7 @@ import {
     UsersRound,
     Wand2,
 } from "lucide-react";
-import { Suspense, useEffect, useState, type ReactNode } from "react";
+import { createContext, Suspense, useContext, useEffect, useState, type ReactNode } from "react";
 import { Link, NavLink, Outlet, useLocation } from "react-router";
 
 import { AppChangelogButton } from "@/components/layout/app-changelog-modal";
@@ -68,8 +69,8 @@ import { useAppearanceStore } from "@/stores/use-appearance-store";
 import { getIsolatedAdminAntTheme } from "../theme/admin-ant-theme";
 import { AdminTooltip } from "../ui/controls";
 import { AdminGlobalSearch } from "./admin-global-search";
+import type { AdminSearchEntry } from "../lib/navigation-search";
 import { AdminDensityProvider, useAdminDensity } from "./admin-density";
-import { preloadAdminPages } from "../admin-page-loader";
 import "@/styles/admin-ui.css";
 import "../theme/admin-tokens.css";
 import "../theme/admin-chrome.css";
@@ -87,6 +88,8 @@ type AdminNavigationItem = {
 type AdminNavigationGroup = { key: string; label: string; items: AdminNavigationItem[] };
 
 // 一个页面一个入口，按管理员的工作对象分组：先看运行状况，再处理用户与钱，再管模型供给，最后是低频的平台配置。
+const AdminSearchEntriesContext = createContext<readonly AdminSearchEntry[]>([]);
+
 const adminNavigation: AdminNavigationGroup[] = [
     {
         key: "overview",
@@ -125,6 +128,7 @@ const adminNavigation: AdminNavigationGroup[] = [
         label: "模型与渠道",
         items: [
             { path: "/admin/channels", keywords: "渠道 模型 API Key 密钥 上游 定价 协议", label: "渠道与模型", shortLabel: "渠道", icon: <RadioTower className="size-4" /> },
+            { path: "/admin/request-protocols", keywords: "请求协议 接口 供应商 映射 声明式 插件 版本", label: "请求协议", shortLabel: "协议", icon: <PlugZap className="size-4" /> },
             { path: "/admin/models", keywords: "前台模型 逻辑模型 能力", label: "前台模型", shortLabel: "模型", icon: <Layers3 className="size-4" />, requireFeature: "frontendModelsEnabled" },
         ],
     },
@@ -144,6 +148,7 @@ const adminNavigation: AdminNavigationGroup[] = [
             { path: "/admin/skill-curation", keywords: "技能 分类 推荐", label: "技能分类", shortLabel: "分类", icon: <Sparkles className="size-4" /> },
             { path: "/admin/resources", keywords: "资源 文件 素材 存储 清理", label: "存储资源", shortLabel: "资源", icon: <Database className="size-4" /> },
             { path: "/admin/official-assets", keywords: "官方 素材 角色卡 预设 公共资产", label: "官方素材库", shortLabel: "素材", icon: <LibraryBig className="size-4" /> },
+            { path: "/admin/discover-canvases", keywords: "发现 广场 画布 模板 复刻 一键同款", label: "发现画布管理", shortLabel: "发现", icon: <LayoutGrid className="size-4" /> },
             { path: "/admin/official-asset-recommendations", keywords: "素材 推荐 审核 角色卡 退回 发布", label: "素材推荐审核", shortLabel: "审核", icon: <Inbox className="size-4" /> },
         ],
     },
@@ -164,6 +169,7 @@ const adminNavigation: AdminNavigationGroup[] = [
             { path: "/admin/settings/access", keywords: "登录 注册 验证码 认证", label: "登录与注册", shortLabel: "注册", icon: <ShieldCheck className="size-4" /> },
             { path: "/admin/settings/email", keywords: "邮件 SMTP 发信 邮箱", label: "邮件服务", shortLabel: "邮件", icon: <Mail className="size-4" /> },
             { path: "/admin/settings/storage", keywords: "存储 OSS S3 对象存储 上传", label: "存储服务", shortLabel: "存储", icon: <HardDrive className="size-4" /> },
+            { path: "/admin/settings/database-backup", keywords: "数据库 备份 定时 恢复 密钥", label: "数据库备份", shortLabel: "备份", icon: <Database className="size-4" /> },
             { path: "/admin/settings/runtime-policy", keywords: "资源 策略 并发 限流 配额 worker", label: "资源与策略", shortLabel: "策略", icon: <Settings2 className="size-4" /> },
             { path: "/admin/settings/ark-private-assets", keywords: "方舟 素材库 火山", label: "方舟素材库", shortLabel: "方舟", icon: <CloudUpload className="size-4" /> },
             { path: "/admin/settings/third-party", keywords: "第三方 参数 配置 密钥 LibTV", label: "第三方参数配置", shortLabel: "三方", icon: <KeyRound className="size-4" /> },
@@ -227,11 +233,6 @@ function AdminShellLayout() {
     const [collapsed, setCollapsed] = useState(readWorkspaceSidebarCollapsed);
     const dark = useThemeStore((state) => state.theme === "dark");
 
-    // 进入后台后空闲预取其他页面代码，切换菜单时不再出现加载白屏。
-    useEffect(() => {
-        preloadAdminPages();
-    }, []);
-
     useEffect(() => {
         document.body.classList.add("admin-overlays");
         return () => document.body.classList.remove("admin-overlays");
@@ -287,20 +288,19 @@ function AdminShellLayout() {
                             ) : null}
                         </div>
                     </aside>
-                    <section className="flex min-w-0 flex-1 flex-col overflow-hidden">
+                    <section className="relative flex min-w-0 flex-1 flex-col overflow-hidden">
                         <MobileAdminNavigation />
-                        <div className="admin-global-search-bar">
-                            <AdminGlobalSearch entries={searchEntries} />
-                        </div>
-                        <Suspense
-                            fallback={
-                                <div className="p-8 text-sm" role="status">
-                                    正在加载管理页面…
-                                </div>
-                            }
-                        >
-                            <Outlet />
-                        </Suspense>
+                        <AdminSearchEntriesContext.Provider value={searchEntries}>
+                            <Suspense
+                                fallback={
+                                    <div className="p-8 text-sm" role="status">
+                                        正在加载管理页面…
+                                    </div>
+                                }
+                            >
+                                <Outlet />
+                            </Suspense>
+                        </AdminSearchEntriesContext.Provider>
                     </section>
                 </main>
             </AppFeedbackProvider>
@@ -308,14 +308,31 @@ function AdminShellLayout() {
     );
 }
 
-export function AdminPageFrame({ title, description, actions, back, scroll = false, children }: { title: string; description?: string; actions?: ReactNode; back?: { label: string; onClick: () => void }; scroll?: boolean; children: ReactNode }) {
+export function AdminPageFrame({
+    title,
+    description,
+    actions,
+    back,
+    scroll = false,
+    className,
+    children,
+}: {
+    title: string;
+    description?: ReactNode;
+    actions?: ReactNode;
+    back?: { label: string; onClick: () => void };
+    scroll?: boolean;
+    className?: string;
+    children: ReactNode;
+}) {
     const location = useLocation();
     const current = findAdminNavigation(location.pathname);
+    const searchEntries = useContext(AdminSearchEntriesContext);
 
     return (
-        <div className={cn("admin-page-root", scroll && "admin-page-root-scrollable")}>
+        <div className={cn("admin-page-root", scroll && "admin-page-root-scrollable", className)}>
             <div className={cn("admin-page-frame", scroll && "admin-page-frame-scrollable")}>
-                <header className="admin-page-header flex shrink-0 flex-col sm:flex-row sm:items-center sm:justify-between">
+                <header className="admin-page-header flex shrink-0 flex-col lg:flex-row lg:items-center lg:justify-between">
                     <div className="flex min-w-0 items-center gap-2">
                         {back ? (
                             <AdminTooltip title={back.label}>
@@ -349,6 +366,7 @@ export function AdminPageFrame({ title, description, actions, back, scroll = fal
                         {actions}
                         <AdminDensityButton />
                         <AdminThemeButton />
+                        {searchEntries.length ? <AdminGlobalSearch entries={searchEntries} /> : null}
                     </div>
                 </header>
                 {children}
@@ -363,7 +381,7 @@ function AdminDensityButton() {
         <AdminTooltip title={density === "compact" ? "切换为舒适行距" : "切换为紧凑行距"}>
             <button type="button" className="admin-density-toggle" onClick={toggleDensity} aria-label="紧凑表格行距" aria-pressed={density === "compact"}>
                 <Rows3 className="size-4" aria-hidden="true" />
-                {density === "compact" ? "紧凑" : "舒适"}
+                <span className="admin-density-label">{density === "compact" ? "紧凑" : "舒适"}</span>
             </button>
         </AdminTooltip>
     );

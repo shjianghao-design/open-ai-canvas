@@ -12,6 +12,9 @@ import (
 	"math"
 	"sort"
 	"strings"
+
+	"yingce/backend/internal/eventstream"
+	"yingce/backend/internal/model"
 )
 
 func postStreamingAgent(ctx context.Context, config providerConfig, path string, body map[string]interface{}, protocol string, onDelta func(string), onReasoning ...func(string)) (map[string]interface{}, error) {
@@ -22,7 +25,7 @@ func postStreamingAgent(ctx context.Context, config providerConfig, path string,
 		}
 	}
 	newParser := func() *streamingAgentParser {
-		parser := newStreamingAgentParser(protocol, onDelta)
+		parser := newStreamingAgentRequestParser(protocol, body, onDelta)
 		if len(onReasoning) > 0 {
 			parser.emitReasoning = onReasoning[0]
 		}
@@ -59,13 +62,14 @@ type streamingAgentToolCall struct {
 
 type streamingAgentParser struct {
 	protocol      string
-	buffer        string
+	frames        eventstream.Decoder
 	text          strings.Builder
 	reasoning     strings.Builder
 	toolCalls     map[int]*streamingAgentToolCall
 	toolCallByID  map[string]int
 	completed     map[string]interface{}
 	terminal      bool
+	diagnostic    model.AgentToolStreamDiagnostic
 	err           error
 	emit          func(string)
 	emitReasoning func(string)
@@ -77,48 +81,48 @@ func newStreamingAgentParser(protocol string, emit func(string)) *streamingAgent
 	return &streamingAgentParser{protocol: protocol, toolCalls: map[int]*streamingAgentToolCall{}, toolCallByID: map[string]int{}, emit: emit}
 }
 
+func newStreamingAgentRequestParser(protocol string, body map[string]any, emit func(string)) *streamingAgentParser {
+	parser := newStreamingAgentParser(protocol, emit)
+	for _, field := range []string{"max_completion_tokens", "max_tokens", "max_output_tokens"} {
+		if limit := intFromAny(body[field]); limit > 0 {
+			parser.diagnostic.MaxOutputTokens = limit
+			break
+		}
+	}
+	return parser
+}
+
+const agentToolStreamOutputLimit = "output_limit"
+
+type agentToolStreamError struct {
+	error
+	diagnostic model.AgentToolStreamDiagnostic
+}
+
+func (e *agentToolStreamError) Unwrap() error { return e.error }
+
+func (p *streamingAgentParser) streamFailure(failure string, cause error) error {
+	diagnostic := p.diagnostic
+	diagnostic.Failure = failure
+	return &agentToolStreamError{error: cause, diagnostic: diagnostic}
+}
+
 func (p *streamingAgentParser) consume(mimeType string, chunk []byte) {
 	if p == nil || p.err != nil || !strings.Contains(strings.ToLower(mimeType), "event-stream") || len(chunk) == 0 {
 		return
 	}
-	p.buffer += string(chunk)
-	p.consumeFrames(false)
+	p.frames.Feed(chunk, p.consumeEvent)
 }
 
 func (p *streamingAgentParser) flush() {
-	if p == nil || p.err != nil {
+	p.frames = eventstream.Decoder{}
+}
+
+func (p *streamingAgentParser) consumeEvent(eventName, data string) {
+	if p.err != nil {
 		return
 	}
-	p.consumeFrames(true)
-}
-
-func (p *streamingAgentParser) consumeFrames(flush bool) {
-	for p.err == nil {
-		match := sseFrameBoundaryPattern.FindStringIndex(p.buffer)
-		if match == nil {
-			break
-		}
-		p.consumeFrame(p.buffer[:match[0]])
-		p.buffer = p.buffer[match[1]:]
-	}
-	if flush && p.err == nil && strings.TrimSpace(p.buffer) != "" {
-		p.consumeFrame(p.buffer)
-		p.buffer = ""
-	}
-}
-
-func (p *streamingAgentParser) consumeFrame(frame string) {
-	var eventName string
-	var dataLines []string
-	for _, line := range strings.Split(strings.ReplaceAll(frame, "\r\n", "\n"), "\n") {
-		switch {
-		case strings.HasPrefix(line, "event:"):
-			eventName = strings.TrimSpace(strings.TrimPrefix(line, "event:"))
-		case strings.HasPrefix(line, "data:"):
-			dataLines = append(dataLines, strings.TrimPrefix(strings.TrimPrefix(line, "data:"), " "))
-		}
-	}
-	raw := strings.TrimSpace(strings.Join(dataLines, "\n"))
+	raw := strings.TrimSpace(data)
 	if raw == "" {
 		return
 	}
@@ -188,11 +192,26 @@ func (p *streamingAgentParser) responseToolCallIndex(payload map[string]interfac
 }
 
 func (p *streamingAgentParser) consumeChatCompletionEvent(payload map[string]interface{}) {
+	if usage, _ := payload["usage"].(map[string]interface{}); usage != nil {
+		if tokens := intField(usage, "completion_tokens", -1); tokens >= 0 {
+			p.diagnostic.CompletionTokens = &tokens
+		}
+	}
 	choices, _ := payload["choices"].([]interface{})
 	for _, value := range choices {
 		choice, _ := value.(map[string]interface{})
-		if stringField(choice, "finish_reason") != "" {
+		if reason := stringField(choice, "finish_reason"); reason != "" {
 			p.terminal = true
+			// Keep a controlled protocol value in task diagnostics. One length-limited
+			// choice is enough to make the assembled batch incomplete.
+			if p.diagnostic.FinishReason != "length" {
+				switch reason {
+				case "length", "tool_calls", "stop", "function_call", "content_filter":
+					p.diagnostic.FinishReason = reason
+				default:
+					p.diagnostic.FinishReason = "other"
+				}
+			}
 		}
 		delta, _ := choice["delta"].(map[string]interface{})
 		p.appendText(streamContentText(delta["content"]))
@@ -350,7 +369,10 @@ func (p *streamingAgentParser) result() (map[string]interface{}, error) {
 		return nil, p.err
 	}
 	if !p.terminal {
-		return nil, errors.New("上游流式响应提前中断：未收到结束标记")
+		return nil, p.streamFailure("stream_interrupted", errors.New("上游流式响应提前中断：未收到结束标记"))
+	}
+	if p.diagnostic.FinishReason == "length" && len(p.toolCalls) > 0 {
+		return nil, p.streamFailure(agentToolStreamOutputLimit, agentModelFailure(agentModelFailureArguments, errors.New("上游达到输出长度上限，工具调用批次未完成")))
 	}
 	if p.completed != nil {
 		result, err := parseAgentToolPayload(p.completed, p.protocol)
@@ -391,7 +413,7 @@ func (p *streamingAgentParser) result() (map[string]interface{}, error) {
 		}
 		var parsed interface{}
 		if err := json.Unmarshal([]byte(arguments), &parsed); err != nil {
-			return nil, agentModelFailure(agentModelFailureArguments, fmt.Errorf("Agent 工具参数不是完整 JSON：%w", err))
+			return nil, p.streamFailure("invalid_tool_arguments", agentModelFailure(agentModelFailureArguments, fmt.Errorf("Agent 工具参数不是完整 JSON：%w", err)))
 		}
 		mapped := map[string]interface{}{"id": call.id, "type": "function", "function": map[string]interface{}{"name": call.name, "arguments": arguments}}
 		if call.itemID != "" {

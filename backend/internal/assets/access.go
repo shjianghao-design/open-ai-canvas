@@ -1,8 +1,9 @@
 package assets
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"net/http"
-	"strings"
 	"time"
 
 	"yingce/backend/internal/kernel"
@@ -61,18 +62,9 @@ type ResourceAccess struct {
 	ThumbnailHeight int `json:"thumbnailHeight,omitempty"`
 }
 
-// ThumbnailObjectKeyFor 由原对象键派生缩略图对象键。
-// 约定与原对象同目录、加 .thumb.jpg 后缀，删除资源目录时一并清理。
-func ThumbnailObjectKeyFor(objectKey string) string {
-	objectKey = strings.TrimSpace(objectKey)
-	if objectKey == "" {
-		return ""
-	}
-	if dot := strings.LastIndex(objectKey, "."); dot > strings.LastIndex(objectKey, "/") {
-		objectKey = objectKey[:dot]
-	}
-	return objectKey + ".thumb.jpg"
-}
+// ThumbnailObjectKey 派生缩略图对象键（官方 v1.9.x 约定：原键后追加 .thumb-v1.jpg）。
+// 注意：定制线早期用过去扩展名版本的 .thumb.jpg，两者不通用；切换到官方实现时
+// 必须把 thumbnail_status 重置为 none 让缩略图按新键重建，否则会 404 回落原图。
 
 func AccessError(status int, reason, message string) *kernel.AppError {
 	err := kernel.NewAppError(status, message)
@@ -106,6 +98,23 @@ func NormalizeAccessOptions(options AccessOptions, allowProvider bool) (AccessOp
 		options.DownloadName = ""
 	}
 	return options, nil
+}
+
+func ThumbnailObjectKey(original string) string {
+	if original == "" {
+		return ""
+	}
+	return original + ".thumb-v1.jpg"
+}
+
+func ThumbnailVariant(resource *model.Resource) (ResourceVariant, string) {
+	if resource.ThumbnailStatus == model.ThumbnailStatusFailed {
+		return VariantOriginal, "thumbnail_failed"
+	}
+	if resource.ThumbnailStatus == model.ThumbnailStatusReady && resource.ObjectKey != "" {
+		return VariantThumbnail, ""
+	}
+	return VariantOriginal, "thumbnail_not_needed"
 }
 
 // ResolveAccess is the sole delivery policy. The caller must authorize resource ownership/scene first.
@@ -149,7 +158,6 @@ func ResolveAccess(resource *model.Resource, setting storage.Settings, options A
 	}
 	// 默认按原件分发；缩略图就绪时改用缩略图对象键。
 	objectKey := resource.ObjectKey
-	thumbnailReady := resource.ThumbnailStatus == model.ThumbnailStatusReady
 	access := &ResourceAccess{ResourceID: resource.ID, RequestedVariant: options.Variant, ActualVariant: VariantOriginal,
 		IssuedAt: now, ExpiresAt: &expires, RefreshAt: now.Add(expires.Sub(now) * 4 / 5), Revision: resource.ETag + ":" + resource.PlaybackStatus + ":" + resource.ThumbnailStatus + ":" + storage.DeliveryRevision(setting)}
 	if options.Variant == VariantPlayback {
@@ -159,21 +167,16 @@ func ResolveAccess(resource *model.Resource, setting storage.Settings, options A
 			access.FallbackReason = "playback_not_ready"
 		}
 	}
-	// 缩略图就绪时改用缩略图对象键；未就绪则回落原件并标注原因，
-	// 让前端能区分「本来就没有」和「还没生成好」。
 	if options.Variant == VariantThumbnail {
-		if thumbnailReady {
-			if key := ThumbnailObjectKeyFor(resource.ObjectKey); key != "" {
-				access.ActualVariant = VariantThumbnail
-				objectKey = key
-				access.ThumbnailWidth = resource.ThumbnailWidth
-				access.ThumbnailHeight = resource.ThumbnailHeight
-			} else {
-				access.FallbackReason = "thumbnail_not_ready"
-			}
-		} else {
-			access.FallbackReason = "thumbnail_not_ready"
+		access.ActualVariant, access.FallbackReason = ThumbnailVariant(resource)
+		if access.ActualVariant == VariantThumbnail {
+			objectKey = ThumbnailObjectKey(objectKey)
+			// 官方实现已在生成时把尺寸落库，这里透出供前端预留占位、避免布局抖动。
+			access.ThumbnailWidth = resource.ThumbnailWidth
+			access.ThumbnailHeight = resource.ThumbnailHeight
 		}
+		keyDigest := sha256.Sum256([]byte(objectKey))
+		access.Revision += ":" + resource.ThumbnailStatus + ":" + string(access.ActualVariant) + ":" + hex.EncodeToString(keyDigest[:8])
 	}
 	if options.Purpose == PurposeEcommerceExport {
 		access.Delivery = DeliveryProxy
@@ -217,7 +220,7 @@ func ResolveAccess(resource *model.Resource, setting storage.Settings, options A
 			access.URL, err = storage.SignedOriginObjectDisplayURL(setting, objectKey, signedAt, expires)
 		}
 		access.Delivery = DeliveryOrigin
-		if setting.CDNBaseURL != "" {
+		if setting.CDNBaseURL != "" && (options.Variant != VariantThumbnail || access.FallbackReason == "") {
 			access.FallbackReason = "cdn_auth_unconfigured"
 		}
 	} else if options.Purpose == PurposeProvider && setting.Delivery.AllowPrivateProxy {

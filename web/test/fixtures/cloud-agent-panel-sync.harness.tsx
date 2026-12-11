@@ -28,6 +28,7 @@ for (const [key, value] of Object.entries({
 const React = await import("react");
 const { act } = React;
 const { createRoot } = await import("react-dom/client");
+const { MemoryRouter } = await import("react-router");
 const agent = await import("@/services/api/agent");
 const history = await import("@/services/cloud-agent-conversations");
 const awaitImportHistory = await import("@/services/cloud-agent-history");
@@ -38,6 +39,9 @@ const { setActiveUserScope } = await import("@/lib/user-scope");
 const { defaultModelCapabilityConfig } = await import("@/lib/model-capabilities");
 const { useUserStore } = await import("@/stores/use-user-store");
 const { useGlobalAgentStore } = await import("@/stores/use-global-agent-store");
+const { workspaceAgentPage } = await import("@/lib/agent-page-context");
+const { DEFAULT_CANVAS_APPEARANCE } = await import("@/lib/canvas/agent-appearance");
+const { commitPublicAppearance } = await import("@/stores/use-appearance-store");
 const { createModelChannel, defaultConfig, normalizeConfigSnapshot, useConfigStore } = await import("@/stores/use-config-store");
 const { ApiError } = await import("@/services/api/request");
 
@@ -138,7 +142,7 @@ mock.module("@/services/cloud-agent-history", () => ({
     refreshCloudAgentConversations: async (options: any) => {
         refreshRequests.push(options);
         if (options.scope !== "sync-user") return [];
-        // 草稿画布落库前，服务端的画布对话目录返回 404；走真实目录读取，验证它不会把面板卡在“正在准备”。
+        // 草稿画布落库前，如果发出目录请求，服务端会返回 404。
         if (draftCanvasUntilPrepared && !canvasPrepared) {
             const missing = async () => {
                 throw new ApiError("画布不存在", { status: 404, code: 404, reason: "not_found" });
@@ -169,9 +173,11 @@ mock.module("@/services/api/skills", () => ({
     },
 }));
 mock.module("@/services/user-data-sync", () => ({
-    prepareCanvasForCloudAction: async () => {
+    prepareCanvasForCloudAction: async (canvasId: string) => {
         cloudCalls.push("prepare");
         canvasPrepared = true;
+        const { canvas, setCanvas } = useGlobalAgentStore.getState();
+        if (canvas?.canvasId === canvasId && !canvas.hasCloudRevision) setCanvas({ ...canvas, hasCloudRevision: true });
     },
     applyAgentCanvasPatches: async () => {},
     refreshCanvasAfterAgent: async () => {},
@@ -302,7 +308,7 @@ async function mount(
     configureModels(false);
     useGlobalAgentStore.setState({
         open: true,
-        canvas: target.canvasId ? { canvasId: target.canvasId, nodeCount: 2, selectedNodeIds: [], references: [] } : null,
+        canvas: target.canvasId ? { canvasId: target.canvasId, hasCloudRevision: !options.draftCanvas, nodeCount: 2, selectedNodeIds: [], references: [] } : null,
         page: target.pageContext ? { context: target.pageContext, label: "第 1 集 · 镜头 1" } : null,
         prefillRequest: null,
     });
@@ -311,7 +317,11 @@ async function mount(
     document.body.append(host);
     const root = createRoot(host);
     await act(async () => {
-        root.render(<CanvasCloudAgentPanel />);
+        root.render(
+            <MemoryRouter>
+                <CanvasCloudAgentPanel />
+            </MemoryRouter>,
+        );
         await settle();
     });
     return {
@@ -345,6 +355,24 @@ function configureModels(ambiguous: boolean, thinking?: TextThinkingConfig) {
     const config = normalizeConfigSnapshot({ config: { ...defaultConfig, channels, textModel: "paid-channel::paid-model", model: "paid-channel::paid-model" } }).config;
     useConfigStore.setState({ config });
 }
+
+test("站点外观页的输入提示使用已保存的助手名称并随保存更新", async () => {
+    commitPublicAppearance({ canvas: { ...DEFAULT_CANVAS_APPEARANCE, agentName: "星河助手" } });
+    const mounted = await mount(chat("local", null), [], null, { canvasId: "" });
+    try {
+        const page = workspaceAgentPage("/admin/settings/appearance", { admin: true, features: useUserStore.getState().features });
+        await act(async () => useGlobalAgentStore.getState().setPage(page ?? null));
+        expect(composer.placeholder).toBe("问问站点外观怎么用，或告诉星河助手你要做什么…");
+
+        await act(async () => {
+            commitPublicAppearance({ canvas: { ...DEFAULT_CANVAS_APPEARANCE, agentName: "绘境Agent" } });
+        });
+        expect(composer.placeholder).toBe("问问站点外观怎么用，或告诉绘境Agent你要做什么…");
+    } finally {
+        await mounted.close();
+        commitPublicAppearance();
+    }
+});
 
 test("普通聊天和窗口聚焦跳过技能查询，输入技能快捷键才读取已装技能", async () => {
     const mounted = await mount(chat("local", null), []);
@@ -420,10 +448,13 @@ test("旧轮次结束后仍发现手机新轮次，电脑下一条消息使用�
     }
 });
 
-test("新建草稿画布打开面板时读不到偏好，发送时先落库再读偏好，不会一直卡在排队", async () => {
+test("草稿画布落库前跳过对话目录，首条消息先保存画布并恢复目录查询", async () => {
     const mounted = await mount(chat("draft-canvas", makeRun("first")), [], null, undefined, undefined, { draftCanvas: true });
     try {
         expect(cloudCalls).toEqual(["profile"]);
+        await focus();
+        expect(refreshRequests.length).toBeGreaterThan(0);
+        expect(refreshRequests.every((request) => request.canvasId === undefined)).toBe(true);
         await act(async () => {
             composer.onPromptChange("生成2个小海獭的图片");
         });
@@ -432,6 +463,7 @@ test("新建草稿画布打开面板时读不到偏好，发送时先落库再�
             await settle();
         });
         expect(cloudCalls).toEqual(["profile", "prepare", "profile"]);
+        expect(refreshRequests.some((request) => request.canvasId === "shared-canvas")).toBe(true);
         expect(sent).toEqual(["first"]);
         expect(sendInputs[0]?.profileRevision).toBe("profile");
         expect(generated).toBe(0);
@@ -801,6 +833,62 @@ test("旧账号 POST 的迟到响应不覆盖新账号面板，清理也只使�
         expect(generated).toBe(0);
     } finally {
         release?.({ run: makeRun("original-late-child") });
+        await mounted.close();
+    }
+});
+
+test("打开已删除的旧会话可保留待核对记录并开始空白对话", async () => {
+    const initial = chat("original", makeRun("previous", "rejected"));
+    const original = { key: "uncertain-original-key", fingerprint: "frozen", parentRunId: "previous", request: { canvasId: "shared-canvas", prompt: "保留原消息", idempotencyKey: "uncertain-original-key" } };
+    const mounted = await mount(initial, [{ ...initial, cloudMissing: true }], original);
+    try {
+        const recovery = mounted.host.querySelector('[aria-label="对话恢复"]')!;
+        expect(recovery.textContent).toContain("上一条消息的结果待确认");
+        expect(recovery.querySelector("textarea")?.value).toBe(original.request.prompt);
+        expect(subscriptions.every((sub) => sub.closed)).toBe(true);
+        const start = Array.from(recovery.querySelectorAll("button")).find((button) => button.textContent === "开始新对话")!;
+        await act(async () => {
+            start.click();
+            await settle();
+        });
+        await focus();
+        await persist();
+        expect(mounted.host.querySelector('[aria-label="对话恢复"]')).toBeNull();
+        expect(local.find((item) => item.id === activeId)?.run).toBeNull();
+        expect(local.find((item) => item.id === initial.id)?.draft).toBe(original.request.prompt);
+        expect(pending).toEqual(original);
+        expect(sent).toHaveLength(0);
+        expect(generated).toBe(0);
+    } finally {
+        await mounted.close();
+    }
+});
+
+test("服务端确认原幂等请求后撤下这次提交的旧报错", async () => {
+    const initial = chat("original", makeRun("first"));
+    const mounted = await mount(initial, [initial]);
+    try {
+        sendFailure = new ApiError("系统处理失败，请稍后重试", { status: 500, code: 500 });
+        await act(async () => {
+            composer.onPromptChange("我的问题");
+            await settle();
+        });
+        await act(async () => {
+            composer.onSubmit();
+            await settle();
+        });
+        const key = sendInputs[0]?.idempotencyKey;
+        expect(key).toBeTruthy();
+        expect(conversationUI.messages.some((item: { id: string }) => item.id === `submit-error-original-${key}`)).toBe(true);
+        sendFailure = undefined;
+        await act(async () => {
+            composer.onSubmit();
+            await settle();
+        });
+        expect(sendInputs.map((input) => input.idempotencyKey)).toEqual([key, key]);
+        expect(conversationUI.messages.some((item: { id: string }) => item.id === `submit-error-original-${key}`)).toBe(false);
+        expect(pending).toBeNull();
+    } finally {
         await mounted.close();
     }
 });

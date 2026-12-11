@@ -79,7 +79,8 @@ func cloudAgentMediaOptions(a cloudAgentMediaArgs) contract.Options {
 	}
 	if a.Mode == "video" {
 		if a.Duration > 0 {
-			options.DurationSeconds = &a.Duration
+			duration := float64(a.Duration)
+			options.DurationSeconds = &duration
 		}
 		options.GenerateAudio = a.VideoGenerateAudio
 		options.Watermark = a.VideoWatermark
@@ -87,8 +88,7 @@ func cloudAgentMediaOptions(a cloudAgentMediaArgs) contract.Options {
 			options.Resolution = &a.Quality
 		}
 	} else if a.Mode == "image" {
-		count := 1
-		options.Count = &count
+		options.Count = a.imageCount
 		if a.ImageResolution != "" {
 			options.ImageResolution = &a.ImageResolution
 		}

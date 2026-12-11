@@ -11,6 +11,13 @@ import (
 	"gorm.io/gorm"
 )
 
+func createUnrelatedUpgradeTables(t *testing.T, db *gorm.DB) {
+	t.Helper()
+	if err := db.AutoMigrate(&model.DramaCast{}, &model.DramaEpisode{}, &model.DramaShot{}, &model.DramaJob{}, &model.DramaSegment{}, &model.DramaTake{}, &model.ApiCallLog{}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestCurrentSchemaVersionMatchesMigrationPlan(t *testing.T) {
 	if len(schemaMigrations) == 0 {
 		t.Fatal("migration plan is empty")
@@ -85,11 +92,16 @@ func TestMigrateSchemaRecordsAndValidatesVersion(t *testing.T) {
 	if !db.Migrator().HasTable(&model.UploadReservation{}) {
 		t.Fatal("upload reservation migration missing")
 	}
+	// 定制线 129（canvas_workflow_catalog_metadata）给模板补了草稿描述/用途说明与版本封面。
 	if !db.Migrator().HasTable(&model.CanvasWorkflowCoverDraft{}) ||
 		!db.Migrator().HasColumn(&model.CanvasWorkflowTemplate{}, "draft_description") ||
 		!db.Migrator().HasColumn(&model.CanvasWorkflowTemplate{}, "draft_usage_guide") ||
 		!db.Migrator().HasColumn(&model.CanvasWorkflowVersion{}, "cover_resource_id") {
-		t.Fatal("schema migration v61 did not add workflow catalog metadata and cover drafts")
+		t.Fatal("schema migration v129 did not add workflow catalog metadata and cover drafts")
+	}
+	// 上游 117（drama_settings_presets）新增短剧参数预设表及其两个索引。
+	if !db.Migrator().HasIndex(&model.DramaSettingsPreset{}, "idx_drama_settings_presets_user_updated") || !db.Migrator().HasIndex(&model.DramaSettingsPreset{}, "idx_drama_settings_presets_user_name") {
+		t.Fatal("short drama settings preset migration missing")
 	}
 	if !db.Migrator().HasTable(&model.WorkbenchTool{}) || !db.Migrator().HasTable(&model.WorkbenchPreset{}) {
 		t.Fatal("schema migration v54 did not create workbench tool and preset tables")
@@ -147,6 +159,49 @@ func TestMigrateSchemaRecordsAndValidatesVersion(t *testing.T) {
 	}
 	if err := MigrateSchema(db); err != nil {
 		t.Fatalf("migration should be idempotent: %v", err)
+	}
+}
+
+func TestMigrateSchemaV118PreservesLegacyDramaVideoLengths(t *testing.T) {
+	db, err := Open(Config{Driver: "sqlite", DSN: "file:" + t.Name() + "?mode=memory&cache=shared"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqlDB, err := db.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = sqlDB.Close() })
+	if err := MigrateSchema(db); err != nil {
+		t.Fatal(err)
+	}
+	for _, statement := range []string{
+		"ALTER TABLE drama_segments DROP COLUMN prompt_content_duration_ms",
+		"ALTER TABLE drama_segments DROP COLUMN video_content_duration_ms",
+		"ALTER TABLE drama_takes DROP COLUMN content_duration_ms",
+		"DELETE FROM schema_migrations WHERE version = 118",
+		"INSERT INTO drama_segments (id, video_resource_id, prompt_seconds, video_seconds) VALUES ('segment', 'video', 15, 15)",
+		"INSERT INTO drama_takes (id, owner_id, kind, resource_id, duration_ms) VALUES ('take', 'segment', 'video', 'video', 14940)",
+	} {
+		if err := db.Exec(statement).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	for range 2 {
+		if err := MigrateSchema(db); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var segment model.DramaSegment
+	if err := db.Where("prompt_content_duration_ms IS NULL AND video_content_duration_ms IS NULL").First(&segment, "id = ?", "segment").Error; err != nil {
+		t.Fatal(err)
+	}
+	var take model.DramaTake
+	if err := db.Where("content_duration_ms IS NULL").First(&take, "id = ?", "take").Error; err != nil {
+		t.Fatal(err)
+	}
+	if segment.VideoResourceID != "video" || segment.PromptSeconds != 15 || segment.VideoSeconds != 15 || take.ResourceID != "video" || take.DurationMs != 14940 {
+		t.Fatalf("unexpected migrated segment and take: %+v, %+v", segment, take)
 	}
 }
 

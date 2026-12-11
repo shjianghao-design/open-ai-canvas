@@ -1,248 +1,274 @@
-// 画布展示缩略图生成：把大图缩成小尺寸 JPEG，供列表/画布缩略显示，
-// 避免一次加载几十张原图（每张数 MB）把带宽和首屏时间拖垮。
-//
-// 设计要点：
-//   - 只在资源就绪后异步执行，失败不影响主流程（缩略图缺失时前端自动回落原图）。
-//   - 缩略图对象键由原 ObjectKey 派生，不额外持久化路径，删除资源时可一并清理。
-//   - 输出 JPEG：标准库即可编码，不引入新依赖；512px 下体积与 WebP 差距可忽略。
-
 package app
 
 import (
 	"bytes"
+	"context"
 	"errors"
-	"fmt"
 	"image"
-	_ "image/gif"
 	"image/jpeg"
 	_ "image/png"
 	"io"
-	"strings"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"sync"
 	"time"
 
+	"golang.org/x/image/draw"
+	_ "golang.org/x/image/webp"
+	"gorm.io/gorm"
+	"yingce/backend/internal/assets"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/storage"
 )
 
 const (
-	// 画布/列表展示够用的长边上限。4K 生图普及后 512px 在高分屏（2x DPR）
-	// 上被放大 2-3 倍显示会明显模糊（2026-10-24 实测 3840x2160 原图缩到
-	// 512x288 观感差），提到 1024 覆盖 2x 屏的节点展示，体积仍远小于原图。
-	thumbnailMaxEdge = 1024
-	// 原图长边已小于该值时不再生成缩略图（省一次编解码，直接用原图更快）。
-	thumbnailSkipBelowEdge = 1280
-	// 缩略图 JPEG 质量。1024px 下 q85 兼顾观感与体积（通常 100–250KB）。
-	thumbnailQuality = 85
+	resourceThumbnailConcurrency  = 2
+	resourceThumbnailQueueSize    = 100
+	resourceThumbnailTimeout      = 20 * time.Second
+	resourceThumbnailRefreshDelay = 2 * time.Second
+	resourceThumbnailSourceBytes  = 32 << 20
+	resourceThumbnailSourcePixels = 20 << 20
+	resourceThumbnailEdge         = 512
+	resourceThumbnailSmallBytes   = 64 << 10
+	resourceThumbnailMimeType     = "image/jpeg"
 )
 
-// thumbnailObjectKey 由原对象键派生缩略图键。
-// 放在同目录下、加 .thumb.jpg 后缀，保证与原对象生命周期一致，
-// 且批量删除目录时天然被包含。
-func thumbnailObjectKey(objectKey string) string {
-	objectKey = strings.TrimSpace(objectKey)
-	if objectKey == "" {
-		return ""
-	}
-	if dot := strings.LastIndex(objectKey, "."); dot > strings.LastIndex(objectKey, "/") {
-		objectKey = objectKey[:dot]
-	}
-	return objectKey + ".thumb.jpg"
+type resourceThumbnailWorker struct {
+	mu      sync.Mutex
+	queue   chan string
+	pending map[string]struct{}
 }
 
-// buildThumbnail 把图片字节解码后等比缩放到长边 <= thumbnailMaxEdge，输出 JPEG。
-// 返回 nil 表示无需生成（原图本来就不大）。
-func buildThumbnail(data []byte) ([]byte, int, int, error) {
-	src, _, err := image.Decode(bytes.NewReader(data))
-	if err != nil {
-		return nil, 0, 0, fmt.Errorf("缩略图解码失败：%w", err)
+func resourceThumbnailEligible(resource *model.Resource) bool {
+	if resource.Kind != "image" || resource.ObjectKey == "" || resource.Size > resourceThumbnailSourceBytes {
+		return false
 	}
-	bounds := src.Bounds()
-	width, height := bounds.Dx(), bounds.Dy()
-	if width <= 0 || height <= 0 {
-		return nil, 0, 0, errors.New("缩略图源尺寸无效")
+	switch resource.MimeType {
+	case "image/jpeg", "image/png", "image/webp":
+		return true
+	default:
+		return false
 	}
-	if width <= thumbnailSkipBelowEdge && height <= thumbnailSkipBelowEdge {
-		return nil, width, height, nil
-	}
-	scale := float64(thumbnailMaxEdge) / float64(width)
-	if height > width {
-		scale = float64(thumbnailMaxEdge) / float64(height)
-	}
-	targetW := int(float64(width) * scale)
-	targetH := int(float64(height) * scale)
-	if targetW < 1 {
-		targetW = 1
-	}
-	if targetH < 1 {
-		targetH = 1
-	}
-	dst := image.NewRGBA(image.Rect(0, 0, targetW, targetH))
-	bilinearScale(dst, src, bounds)
-
-	var buf bytes.Buffer
-	if err := jpeg.Encode(&buf, dst, &jpeg.Options{Quality: thumbnailQuality}); err != nil {
-		return nil, 0, 0, fmt.Errorf("缩略图编码失败：%w", err)
-	}
-	return buf.Bytes(), targetW, targetH, nil
 }
 
-// bilinearScale 用双线性采样把 src 缩放到 dst。
-// 手写以避免引入 golang.org/x/image/draw 依赖（go.mod 中无该模块）。
-func bilinearScale(dst *image.RGBA, src image.Image, srcBounds image.Rectangle) {
-	dstBounds := dst.Bounds()
-	dw, dh := dstBounds.Dx(), dstBounds.Dy()
-	sw, sh := srcBounds.Dx(), srcBounds.Dy()
-	if dw <= 0 || dh <= 0 || sw <= 0 || sh <= 0 {
-		return
-	}
-	for y := 0; y < dh; y++ {
-		sy := (float64(y)+0.5)*float64(sh)/float64(dh) - 0.5
-		y0 := int(sy)
-		if y0 < 0 {
-			y0 = 0
-		}
-		y1 := y0 + 1
-		if y1 >= sh {
-			y1 = sh - 1
-		}
-		fy := sy - float64(y0)
-		if fy < 0 {
-			fy = 0
-		}
-		for x := 0; x < dw; x++ {
-			sx := (float64(x)+0.5)*float64(sw)/float64(dw) - 0.5
-			x0 := int(sx)
-			if x0 < 0 {
-				x0 = 0
+func (s *Service) startResourceThumbnailWorker() {
+	worker := &s.resourceThumbnails
+	worker.mu.Lock()
+	defer worker.mu.Unlock()
+	queue := make(chan string, resourceThumbnailQueueSize)
+	pending := make(map[string]struct{})
+	worker.queue, worker.pending = queue, pending
+	for range resourceThumbnailConcurrency {
+		s.runWorkerLoop(func(ctx context.Context) {
+			for ctx.Err() == nil {
+				select {
+				case <-ctx.Done():
+					return
+				case id := <-queue:
+					s.prepareResourceThumbnail(ctx, id)
+					worker.mu.Lock()
+					delete(pending, id)
+					worker.mu.Unlock()
+				}
 			}
-			x1 := x0 + 1
-			if x1 >= sw {
-				x1 = sw - 1
-			}
-			fx := sx - float64(x0)
-			if fx < 0 {
-				fx = 0
-			}
-			r00, g00, b00, _ := src.At(srcBounds.Min.X+x0, srcBounds.Min.Y+y0).RGBA()
-			r10, g10, b10, _ := src.At(srcBounds.Min.X+x1, srcBounds.Min.Y+y0).RGBA()
-			r01, g01, b01, _ := src.At(srcBounds.Min.X+x0, srcBounds.Min.Y+y1).RGBA()
-			r11, g11, b11, _ := src.At(srcBounds.Min.X+x1, srcBounds.Min.Y+y1).RGBA()
-			offset := dst.PixOffset(dstBounds.Min.X+x, dstBounds.Min.Y+y)
-			dst.Pix[offset] = clamp8(bilerp(float64(r00), float64(r10), float64(r01), float64(r11), fx, fy))
-			dst.Pix[offset+1] = clamp8(bilerp(float64(g00), float64(g10), float64(g01), float64(g11), fx, fy))
-			dst.Pix[offset+2] = clamp8(bilerp(float64(b00), float64(b10), float64(b01), float64(b11), fx, fy))
-			dst.Pix[offset+3] = 255
-		}
-	}
-}
-
-func bilerp(v00, v10, v01, v11, fx, fy float64) float64 {
-	top := v00*(1-fx) + v10*fx
-	bottom := v01*(1-fx) + v11*fx
-	return top*(1-fy) + bottom*fy
-}
-
-// clamp8 把 16 位色深（0–65535）的插值结果转成 8 位（0–255）。
-func clamp8(value float64) uint8 {
-	value = value / 257.0
-	if value < 0 {
-		return 0
-	}
-	if value > 255 {
-		return 255
-	}
-	return uint8(value + 0.5)
-}
-
-// generateResourceThumbnail 为单个资源生成并上传缩略图，成功后回写资源字段。
-// 由上传就绪路径异步调用；任何失败都只标记 failed，不阻塞主流程。
-func (s *Service) generateResourceThumbnail(resource *model.Resource) {
-	if resource == nil || resource.Kind != "image" {
-		return
-	}
-	if !strings.HasPrefix(strings.ToLower(resource.MimeType), "image/") {
-		return
-	}
-	if resource.ThumbnailStatus == model.ThumbnailStatusReady {
-		return
-	}
-	setting, err := s.ossSettingForResource(resource.UserID, resource)
-	if err != nil {
-		s.markThumbnailFailed(resource)
-		return
-	}
-	objectKey := thumbnailObjectKey(resource.ObjectKey)
-	if objectKey == "" {
-		s.markThumbnailFailed(resource)
-		return
-	}
-
-	original, err := readResourceContent(setting, resource.ObjectKey)
-	if err != nil {
-		s.markThumbnailFailed(resource)
-		return
-	}
-	thumb, width, height, err := buildThumbnail(original)
-	if err != nil {
-		s.markThumbnailFailed(resource)
-		return
-	}
-	if thumb == nil {
-		// 原图本身够小，不生成副本；置 none 让 variant 回落原图。
-		// 单列更新：与冷备任务并行运行，整行回写会覆盖对方刚写好的状态。
-		resource.ThumbnailStatus = model.ThumbnailStatusNone
-		resource.ThumbnailWidth = width
-		resource.ThumbnailHeight = height
-		_, _ = s.repo.UpdateResourceThumbnail(resource.UserID, resource.ID, map[string]any{
-			"thumbnail_status": resource.ThumbnailStatus,
-			"thumbnail_width":  resource.ThumbnailWidth,
-			"thumbnail_height": resource.ThumbnailHeight,
-			"updated_at":       time.Now(),
 		})
-		return
 	}
-	if _, err := storage.PutS3Object(setting, objectKey, "image/jpeg", int64(len(thumb)), bytes.NewReader(thumb)); err != nil {
-		s.markThumbnailFailed(resource)
-		return
-	}
-	resource.ThumbnailStatus = model.ThumbnailStatusReady
-	resource.ThumbnailMimeType = "image/jpeg"
-	resource.ThumbnailSize = int64(len(thumb))
-	resource.ThumbnailWidth = width
-	resource.ThumbnailHeight = height
-	// 单列更新而非整行 SaveResource：缩略图与冷备是并行异步任务，各自持有
-	// 启动时的快照；整行回写会把冷备刚写好的 cold_backup_status=ready 覆盖
-	// 回空值（生产已实际发生）。只更新缩略图相关列，互不踩踏。
-	_, _ = s.repo.UpdateResourceThumbnail(resource.UserID, resource.ID, map[string]any{
-		"thumbnail_status":    resource.ThumbnailStatus,
-		"thumbnail_mime_type": resource.ThumbnailMimeType,
-		"thumbnail_size":      resource.ThumbnailSize,
-		"thumbnail_width":     resource.ThumbnailWidth,
-		"thumbnail_height":    resource.ThumbnailHeight,
-		"updated_at":          time.Now(),
-	})
 }
 
-// readResourceContent 读出资源完整字节，供缩略图处理使用。
-func readResourceContent(setting ossSettingValue, objectKey string) ([]byte, error) {
-	stream, err := storage.GetS3ObjectRange(setting, objectKey, "")
+func (s *Service) describePendingResourceThumbnail(resource *model.Resource, access *ResourceAccess) {
+	if access.RequestedVariant != assets.VariantThumbnail || resource.ThumbnailStatus != "" || !resourceThumbnailEligible(resource) {
+		return
+	}
+	access.FallbackReason = "thumbnail_processing"
+	if !s.enqueueResourceThumbnail(resource.ID) {
+		access.FallbackReason = "thumbnail_queue_full"
+	}
+	if refresh := access.IssuedAt.Add(resourceThumbnailRefreshDelay); refresh.Before(access.RefreshAt) {
+		access.RefreshAt = refresh
+	}
+}
+
+// enqueueResourceThumbnail 把资源 ID 投进缩略图 worker 队列。
+// 已在队列中的 ID 不会重复投递；队列满返回 false，调用方可据此降级为「稍后重试」。
+// 定制线在直传确认后用它主动触发缩略图，避免等到前端第一次请求缩略图才生成。
+func (s *Service) enqueueResourceThumbnail(id string) bool {
+	if id == "" {
+		return false
+	}
+	worker := &s.resourceThumbnails
+	worker.mu.Lock()
+	defer worker.mu.Unlock()
+	if worker.queue == nil {
+		return false
+	}
+	if _, pending := worker.pending[id]; pending {
+		return true
+	}
+	select {
+	case worker.queue <- id:
+		worker.pending[id] = struct{}{}
+		return true
+	default:
+		return false
+	}
+}
+
+type resourceThumbnail struct {
+	bytes  []byte
+	width  int
+	height int
+}
+
+func (s *Service) prepareResourceThumbnail(ctx context.Context, id string) {
+	s.prepareResourceThumbnailWithForce(ctx, id, false)
+}
+
+// prepareResourceThumbnailWithForce 是 prepareResourceThumbnail 的可强制变体。
+// force=false 与官方 worker 语义一致：只处理 thumbnail_status 为空的行（一次性状态机）。
+// force=true 供存量回填使用：回填需要重跑 status 为 none/failed 的行；另外定制线的
+// 缩略图对象键规则从 `.thumb.jpg` 切到官方的 `.thumb-v1.jpg` 后，历史 ready 行指向的
+// 对象已不存在，也必须强制重建，否则前端会 404 回落原图。
+func (s *Service) prepareResourceThumbnailWithForce(ctx context.Context, id string, force bool) {
+	resource, err := s.repo.Resource(id)
 	if err != nil {
-		return nil, err
-	}
-	defer stream.Body.Close()
-	// 缩略图源图正常在几十 MB 以内，加个上限避免异常大对象把内存打爆。
-	const maxSourceBytes = 128 << 20
-	return io.ReadAll(io.LimitReader(stream.Body, maxSourceBytes))
-}
-
-func (s *Service) markThumbnailFailed(resource *model.Resource) {
-	if resource == nil {
+		if !errors.Is(err, gorm.ErrRecordNotFound) {
+			slog.Warn("resource thumbnail lookup failed", "resourceId", id, "error", err)
+		}
 		return
 	}
-	resource.ThumbnailStatus = model.ThumbnailStatusFailed
-	// 单列更新：理由同上，避免覆盖并行冷备任务的状态字段。
-	_, _ = s.repo.UpdateResourceThumbnail(resource.UserID, resource.ID, map[string]any{
-		"thumbnail_status": model.ThumbnailStatusFailed,
-		"updated_at":       time.Now(),
-	})
+	if resource.Status != model.ResourceStatusReady || (!force && resource.ThumbnailStatus != "") || !resourceThumbnailEligible(resource) {
+		return
+	}
+	buildCtx, cancel := context.WithTimeout(ctx, resourceThumbnailTimeout)
+	defer cancel()
+	thumbnail, stage, err := s.buildResourceThumbnail(buildCtx, resource)
+	values := map[string]any{"thumbnail_status": model.ThumbnailStatusNone}
+	if err != nil {
+		if ctx.Err() != nil {
+			if stage == "write" {
+				s.cleanupUnreferencedResourceThumbnail(resource)
+			}
+			return
+		}
+		slog.Warn("resource thumbnail generation failed", "resourceId", id, "stage", stage)
+		values["thumbnail_status"] = model.ThumbnailStatusFailed
+	} else if len(thumbnail.bytes) > 0 {
+		values = map[string]any{
+			"thumbnail_status": model.ThumbnailStatusReady, "thumbnail_mime_type": resourceThumbnailMimeType,
+			"thumbnail_size": len(thumbnail.bytes), "thumbnail_width": thumbnail.width, "thumbnail_height": thumbnail.height,
+		}
+	}
+	updated, err := s.repo.UpdateResourceThumbnail(resource, values)
+	if err != nil {
+		slog.Warn("resource thumbnail metadata update failed", "resourceId", id, "error", err)
+	}
+	if !updated && (len(thumbnail.bytes) > 0 || stage == "write") {
+		s.cleanupUnreferencedResourceThumbnail(resource)
+	}
+}
+
+func (s *Service) buildResourceThumbnail(ctx context.Context, resource *model.Resource) (resourceThumbnail, string, error) {
+	var source io.ReadCloser
+	var setting ossSettingValue
+	if resource.Provider == "local" {
+		file, err := os.Open(s.resourceObjectPath(resource.ObjectKey))
+		if err != nil {
+			return resourceThumbnail{}, "open", err
+		}
+		source = file
+	} else {
+		var err error
+		setting, err = s.ossSettingForResource(resource.UserID, resource)
+		if err != nil {
+			return resourceThumbnail{}, "storage_settings", err
+		}
+		setting = s.storageSettingWithRuntimePolicy(setting)
+		stream, err := storage.GetOriginObjectRangeContext(ctx, setting, resource.ObjectKey, "")
+		if err != nil {
+			return resourceThumbnail{}, "read_origin", err
+		}
+		source = stream.Body
+	}
+	data, err := io.ReadAll(io.LimitReader(source, resourceThumbnailSourceBytes+1))
+	_ = source.Close()
+	if err != nil {
+		return resourceThumbnail{}, "read", err
+	}
+	thumbnail, err := resizeResourceThumbnail(data)
+	if err != nil || len(thumbnail.bytes) == 0 {
+		return thumbnail, "resize", err
+	}
+	if err := ctx.Err(); err != nil {
+		return resourceThumbnail{}, "resize", err
+	}
+	key := assets.ThumbnailObjectKey(resource.ObjectKey)
+	if resource.Provider == "local" {
+		err = writeLocalResourceThumbnail(s.resourceObjectPath(key), thumbnail.bytes)
+	} else {
+		_, err = putOSSObjectContext(ctx, setting, key, resourceThumbnailMimeType, int64(len(thumbnail.bytes)), bytes.NewReader(thumbnail.bytes))
+	}
+	if err != nil {
+		return resourceThumbnail{}, "write", err
+	}
+	return thumbnail, "", nil
+}
+
+func resizeResourceThumbnail(data []byte) (resourceThumbnail, error) {
+	if len(data) > resourceThumbnailSourceBytes {
+		return resourceThumbnail{}, nil
+	}
+	metadata, _, err := image.DecodeConfig(bytes.NewReader(data))
+	if err != nil {
+		return resourceThumbnail{}, err
+	}
+	longest := max(metadata.Width, metadata.Height)
+	if metadata.Width <= 0 || metadata.Height <= 0 || metadata.Width > resourceThumbnailSourcePixels/metadata.Height || (longest <= resourceThumbnailEdge && len(data) <= resourceThumbnailSmallBytes) {
+		return resourceThumbnail{}, nil
+	}
+	source, _, err := image.Decode(bytes.NewReader(data))
+	if err != nil {
+		return resourceThumbnail{}, err
+	}
+	width := max(1, metadata.Width*min(longest, resourceThumbnailEdge)/longest)
+	height := max(1, metadata.Height*min(longest, resourceThumbnailEdge)/longest)
+	target := image.NewRGBA(image.Rect(0, 0, width, height))
+	draw.Draw(target, target.Bounds(), image.White, image.Point{}, draw.Src)
+	draw.ApproxBiLinear.Scale(target, target.Bounds(), source, source.Bounds(), draw.Over, nil)
+	var output bytes.Buffer
+	if err := jpeg.Encode(&output, target, &jpeg.Options{Quality: 80}); err != nil {
+		return resourceThumbnail{}, err
+	}
+	return resourceThumbnail{bytes: output.Bytes(), width: width, height: height}, nil
+}
+
+func (s *Service) resourceObjectPath(key string) string {
+	return filepath.Join(s.dataDir, "resources", filepath.FromSlash(key))
+}
+
+func writeLocalResourceThumbnail(destination string, data []byte) error {
+	file, err := os.CreateTemp(filepath.Dir(destination), ".thumb-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(file.Name())
+	_, writeErr := file.Write(data)
+	if err := errors.Join(writeErr, file.Close()); err != nil {
+		return err
+	}
+	return os.Rename(file.Name(), destination)
+}
+
+func (s *Service) cleanupUnreferencedResourceThumbnail(resource *model.Resource) {
+	references, err := s.repo.ResourceStorageReferenceCount(resource, nil)
+	if err != nil {
+		slog.Warn("resource thumbnail cleanup reference check failed", "resourceId", resource.ID, "error", err)
+		return
+	}
+	if references == 0 {
+		job := resourceObjectDeletionJob(resource.UserID, resource, assets.ThumbnailObjectKey(resource.ObjectKey), time.Now())
+		if err := s.repo.EnqueueResourceDeletionJob(&job); err != nil {
+			slog.Warn("resource thumbnail cleanup enqueue failed", "resourceId", resource.ID, "error", err)
+		}
+	}
 }

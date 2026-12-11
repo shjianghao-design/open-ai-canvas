@@ -1,3 +1,4 @@
+# syntax=docker/dockerfile:1.7
 
 FROM --platform=$BUILDPLATFORM golang:1.25-alpine AS payment-package-build
 
@@ -19,14 +20,14 @@ RUN --mount=type=cache,target=/root/.cache/go-build set -eu; \
     PAYMENT_PLUGIN_GOARCH="$TARGETARCH" \
     PAYMENT_PLUGIN_CGO_ENABLED=0 \
       ./plugin-packages/build-packages.sh --payments-only; \
-    sh ./plugin-packages/verify-payment-packages.sh "$TARGETOS" "$TARGETARCH"
+    sh ./plugin-packages/verify-payment-packages.sh --compare-build "$TARGETOS" "$TARGETARCH"
 
 FROM alpine:3.22 AS payment-package-smoke
 
 ARG TARGETOS
 ARG TARGETARCH
 RUN sed -i 's|dl-cdn.alpinelinux.org|mirrors.aliyun.com|g' /etc/apk/repositories && apk add --no-cache unzip
-COPY --from=payment-package-build /src/plugin-packages /app/plugin-packages
+COPY --from=payment-package-build /src/plugin-packages/*.yingce-plugin /src/plugin-packages/verify-payment-packages.sh /app/plugin-packages/
 RUN PAYMENT_PLUGIN_SMOKE_TEST=1 \
     sh /app/plugin-packages/verify-payment-packages.sh "$TARGETOS" "$TARGETARCH"
 
@@ -66,9 +67,10 @@ RUN npm ci --omit=dev --ignore-scripts --registry=https://registry.npmmirror.com
 
 FROM node:22.19-alpine
 
-# 国内构建走阿里云镜像源（HEAD 侧改动），同时装上主线需要的 ffmpeg/ffprobe：
-# 短剧抽取剧情段视频最后一帧、时间线合成成片与视频播放转码都依赖它。
-RUN sed -i 's|dl-cdn.alpinelinux.org|mirrors.aliyun.com|g' /etc/apk/repositories && apk add --no-cache ca-certificates tzdata wget ffmpeg \
+# 国内构建走阿里云镜像源（HEAD 侧改动），同时装上主线需要的 ffmpeg/ffprobe
+# 与 v1.9.x 新增的 postgresql17-client（升级备份/迁移链路依赖 pg_dump）：
+# 短剧抽取剧情段视频最后一帧、时间线合成成片与视频播放转码都依赖 ffmpeg。
+RUN sed -i 's|dl-cdn.alpinelinux.org|mirrors.aliyun.com|g' /etc/apk/repositories && apk add --no-cache ca-certificates tzdata wget ffmpeg postgresql17-client \
     && addgroup -S app \
     && adduser -S app -G app
 
@@ -81,7 +83,7 @@ RUN mkdir -p /data && chown -R app:app /data
 COPY --from=backend-build /out/yingce-backend /usr/local/bin/yingce-backend
 COPY --from=backend-build /out/migrate-schema /usr/local/bin/migrate-schema
 COPY --from=backend-build /out/migrate-sqlite-postgres /usr/local/bin/migrate-sqlite-postgres
-COPY --from=payment-package-smoke /app/plugin-packages /app/plugin-packages
+COPY --from=payment-package-smoke /app/plugin-packages/*.yingce-plugin /app/plugin-packages/
 COPY --from=pi-runtime-deps /app/backend/agent-runtime/pi/node_modules /app/backend/agent-runtime/pi/node_modules
 COPY backend/agent-runtime/pi/package.json backend/agent-runtime/pi/package-lock.json /app/backend/agent-runtime/pi/
 COPY backend/agent-runtime/pi/agent-runtime.mjs /app/backend/agent-runtime/pi/agent-runtime.mjs

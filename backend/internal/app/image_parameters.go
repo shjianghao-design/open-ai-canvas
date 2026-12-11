@@ -393,11 +393,36 @@ func formatImageParameterBound(value *float64) string {
 }
 
 func imageParameterAdmissionError(field, issue, message string) error {
-	return NewModelError(ErrCodeModelCapabilityNotSupported, message).WithDetails(map[string]any{
+	return imageParameterAdmissionErrorWithAllowed(field, issue, message, nil)
+}
+
+func imageParameterAdmissionErrorWithAllowed(field, issue, message string, allowedValues any) error {
+	details := map[string]any{
 		"field":   field,
 		"issue":   issue,
 		"message": message,
-	})
+	}
+	if allowedValues != nil {
+		details["allowedValues"] = allowedValues
+	}
+	return NewModelError(ErrCodeModelCapabilityNotSupported, message).WithDetails(details)
+}
+
+func imageParameterAllowedValues(p protocol.ImageParameter) any {
+	if len(p.Values) > 0 {
+		return append([]any(nil), p.Values...)
+	}
+	if p.Min != nil || p.Max != nil {
+		allowed := map[string]any{}
+		if p.Min != nil {
+			allowed["min"] = *p.Min
+		}
+		if p.Max != nil {
+			allowed["max"] = *p.Max
+		}
+		return allowed
+	}
+	return nil
 }
 
 func resolveImageParameterValues(parameters []protocol.ImageParameter, values map[string]any) (map[string]any, error) {
@@ -415,7 +440,7 @@ func resolveImageParameterValues(parameters []protocol.ImageParameter, values ma
 		}
 		value = imageParameterValue(p, value)
 		if !p.Accepts(value) {
-			return nil, imageParameterAdmissionError(p.Name, "unsupported_value", imageParameterUnsupportedMessage(p))
+			return nil, imageParameterAdmissionErrorWithAllowed(p.Name, "unsupported_value", imageParameterUnsupportedMessage(p), imageParameterAllowedValues(p))
 		}
 		// 校验通过后回填声明写法（2k → 2K），下游只接受声明值。
 		value = p.CanonicalValue(value)
@@ -431,6 +456,18 @@ func resolveImageParameterValues(parameters []protocol.ImageParameter, values ma
 	return result, nil
 }
 
+// layerCount 是图片路由与计费选项，不是协议层声明的图片参数。
+// 参数解析器只处理协议参数，避免分层请求被普通图片参数校验提前拒绝。
+func imageProtocolParameterValues(options map[string]any) map[string]any {
+	values := make(map[string]any, len(options))
+	for name, value := range options {
+		if name != ImageOptionLayerCount {
+			values[name] = value
+		}
+	}
+	return values
+}
+
 func validateImageParameterPriceSelector(parameters []protocol.ImageParameter, selector map[string]string) error {
 	allowed := map[string]protocol.ImageParameter{}
 	for _, p := range parameters {
@@ -440,7 +477,7 @@ func validateImageParameterPriceSelector(parameters []protocol.ImageParameter, s
 	}
 	for name, value := range selector {
 		if name == "operation" {
-			if value != "text_to_image" && value != "image_to_image" && value != "" && value != "*" {
+			if value != "text_to_image" && value != "image_to_image" && value != ImageOperationLayeredGeneration && value != ImageOperationDecomposition && value != "" && value != "*" {
 				return BadAuthRequest("图片价格生成方式无效")
 			}
 			continue

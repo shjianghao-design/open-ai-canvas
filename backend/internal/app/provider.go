@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"regexp"
 	"strings"
 	"time"
 
@@ -17,12 +16,11 @@ import (
 	"yingce/backend/internal/protocol"
 )
 
-var sseFrameBoundaryPattern = regexp.MustCompile(`\r?\n\r?\n`)
-
 type canvasGenerationInput struct {
 	Mode             string                 `json:"mode"`
 	Prompt           string                 `json:"prompt"`
 	Config           providerConfig         `json:"config"`
+	Layering         *canvasImageLayering   `json:"layering,omitempty"`
 	ReferenceImages  []providerMedia        `json:"referenceImages"`
 	ReferenceVideos  []providerMedia        `json:"referenceVideos"`
 	ReferenceAudios  []providerMedia        `json:"referenceAudios"`
@@ -37,6 +35,11 @@ type canvasGenerationInput struct {
 	OnTextDelta      func(string)           `json:"-"`
 	OnReasoningDelta func(string)           `json:"-"`
 	VideoCapability  *VideoCapabilityConfig `json:"-"`
+}
+
+type canvasImageLayering struct {
+	LayerCount        int      `json:"layerCount"`
+	LayerDescriptions []string `json:"layerDescriptions,omitempty"`
 }
 
 type canvasTextOptions struct {
@@ -66,6 +69,7 @@ type providerTextMessage struct {
 
 type providerConfig struct {
 	registry              *protocol.Registry
+	videoResultParser     protocolPollParser
 	pinned                bool
 	releaseWithdrawn      bool
 	mediaTransport        ReferenceMediaTransport // resolved from administrator settings; never deserialized from task input
@@ -159,6 +163,9 @@ func (s *Service) processCanvasGenerationTask(ctx context.Context, userID string
 			return nil, fmt.Errorf("编译用户提示词失败：%w", compileErr)
 		}
 		input.Prompt = compiled.Content
+		if input.Mode == "image" && promptTemplateOperation == promptOperationStoryboardFirstFrame {
+			input.Prompt = appendStoryboardContinuity(input.Prompt, values["continuityFromPreviousShot"])
+		}
 	}
 	if strings.TrimSpace(input.Prompt) == "" {
 		return nil, errors.New("prompt is required")
@@ -257,10 +264,13 @@ func (s *Service) processCanvasGenerationTask(ctx context.Context, userID string
 			return nil, err
 		}
 	}
-	if err := s.validateArkPortraitReferences(userID, &input); err != nil {
-		return nil, err
+	finalizingDraft := input.Mode == "video" && metadataString(input.Metadata, "videoDraftProviderTaskId") != ""
+	if !finalizingDraft {
+		if err := s.validateArkPortraitReferences(userID, &input); err != nil {
+			return nil, err
+		}
 	}
-	if resumedProviderRequestID(ctx) == "" {
+	if resumedProviderRequestID(ctx) == "" && !finalizingDraft {
 		if err := validateReferenceTransportProtocol(ctx, input); err != nil {
 			return nil, err
 		}
@@ -272,14 +282,18 @@ func (s *Service) processCanvasGenerationTask(ctx context.Context, userID string
 			return nil, err
 		}
 	}
-	if input.Mode == "video" && input.VideoCapability != nil {
+	if resumedProviderRequestID(ctx) == "" && input.Mode == "video" && input.VideoCapability != nil {
 		if err := validateVideoTask(input.VideoCapability, input); err != nil {
 			return nil, err
 		}
 	}
 	switch input.Mode {
 	case "image":
-		return runImageTask(ctx, input)
+		result, taskErr := runImageTask(ctx, input)
+		if taskErr == nil {
+			taskErr = validateLayeredImageResult(input, result)
+		}
+		return result, taskErr
 	case "text":
 		if input.AgentRequests != nil {
 			input, err = resolveAgentResourcePlaceholders(input, true)
@@ -323,7 +337,7 @@ type providerMediaHydrationPolicy struct {
 func providerMediaHydrationPolicyFor(ctx context.Context, input canvasGenerationInput) providerMediaHydrationPolicy {
 	policy := providerMediaHydrationPolicy{preferURL: providerPrefersMediaURLs(input.Config.InterfaceType, input)}
 	switch strings.TrimSpace(input.Config.InterfaceType) {
-	case string(model.ChannelInterfaceNewAPIVideo), string(model.ChannelInterfaceNewAPIChannel1), string(model.ChannelInterfaceNewAPIChannel2), string(model.ChannelInterfaceVolcengineArkVideo), string(model.ChannelInterfaceVolcengineArkAgentPlanVideo), string(model.ChannelInterfaceMiniMaxVideo):
+	case string(model.ChannelInterfaceNewAPIVideo), string(model.ChannelInterfaceNewAPIChannel1), string(model.ChannelInterfaceNewAPIChannel2), string(model.ChannelInterfaceVolcengineArkVideo), string(model.ChannelInterfaceVolcengineArkSeedance25), string(model.ChannelInterfaceVolcengineArkAgentPlanVideo), string(model.ChannelInterfaceMiniMaxVideo):
 		policy.requireURL = true
 		policy.preferURL = true
 	}
@@ -361,7 +375,7 @@ func providerPrefersMediaURLs(interfaceType string, input canvasGenerationInput)
 		string(model.ChannelInterfaceXAIVideo), string(model.ChannelInterfaceNovitaVideo),
 		string(model.ChannelInterfaceMiniMaxVideo), string(model.ChannelInterfaceNewAPIVideo),
 		string(model.ChannelInterfaceNewAPIChannel1), string(model.ChannelInterfaceNewAPIChannel2),
-		string(model.ChannelInterfaceVolcengineArkVideo), string(model.ChannelInterfaceVolcengineArkAgentPlanVideo),
+		string(model.ChannelInterfaceVolcengineArkVideo), string(model.ChannelInterfaceVolcengineArkSeedance25), string(model.ChannelInterfaceVolcengineArkAgentPlanVideo),
 		string(model.ChannelInterfaceDoubaoStreamingTTS):
 		return true
 	}
@@ -435,11 +449,11 @@ func (s *Service) resolveProviderConfig(config providerConfig, task *model.Task)
 	if binding.Digest != "" {
 		config.registry, err = s.boundChannelModel(binding, channel, channelModel, &config)
 	} else {
-		if task != nil && (len(config.registry.Releases(string(channelModel.Protocol))) > 1 || config.InterfaceType != "" && config.InterfaceType != string(channelModel.Protocol)) {
+		if task != nil && (len(modelProtocolReleases(config.registry, string(channelModel.Protocol))) > 1 || config.InterfaceType != "" && config.InterfaceType != string(channelModel.Protocol)) {
 			return providerConfig{}, errors.New("历史任务缺少可核验的插件版本，请核对原始请求")
 		}
 		var release protocol.ProviderRelease
-		release, err = selectModelRelease(config.registry, string(channelModel.Protocol), channelModel.ProtocolRelease, false)
+		release, err = selectModelRelease(config.registry, string(channelModel.Protocol), channelModel.ProtocolRelease)
 		config.registry = release.Registry
 	}
 	if err != nil {

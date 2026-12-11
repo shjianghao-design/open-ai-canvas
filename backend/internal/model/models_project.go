@@ -46,6 +46,7 @@ const AssetIDMaxLength = 80
 
 type Resource struct {
 	ID       string         `json:"id" gorm:"primaryKey;size:36"`
+	ObjectID string         `json:"-" gorm:"index;size:64"`
 	UserID   string         `json:"userId" gorm:"index;size:36;index:idx_resources_user_created,priority:1;uniqueIndex:idx_resources_user_upload_key,priority:1"`
 	Kind     string         `json:"kind" gorm:"index;size:24"`
 	Status   ResourceStatus `json:"status" gorm:"index;size:24"`
@@ -77,10 +78,12 @@ type Resource struct {
 	// 不参与分发决策（分发只看本地文件是否真实存在）。
 	ColdBackupStatus string `json:"coldBackupStatus" gorm:"size:24"`
 	// UploadKey 是客户端逻辑上传身份的摘要；NULL 表示不参与幂等约束。
-	UploadKey *string   `json:"-" gorm:"size:64;uniqueIndex:idx_resources_user_upload_key,priority:2"`
-	Error     string    `json:"error"`
-	CreatedAt time.Time `json:"createdAt" gorm:"index:idx_resources_user_created,priority:2"`
-	UpdatedAt time.Time `json:"updatedAt"`
+	UploadKey *string `json:"-" gorm:"size:64;uniqueIndex:idx_resources_user_upload_key,priority:2"`
+	// 导入副本保留已校验的文件摘要；没有摘要的旧文件仍由完整包读取时校验。
+	ContentSHA256 string    `json:"-" gorm:"size:64"`
+	Error         string    `json:"error"`
+	CreatedAt     time.Time `json:"createdAt" gorm:"index:idx_resources_user_created,priority:2"`
+	UpdatedAt     time.Time `json:"updatedAt"`
 }
 
 // ResourceDeletionJob is the durable handoff between database deletion and
@@ -88,6 +91,7 @@ type Resource struct {
 // is removed in the same transaction that creates this job.
 type ResourceDeletionJob struct {
 	ID               string                 `json:"id" gorm:"primaryKey;size:36"`
+	ObjectID         string                 `json:"-" gorm:"index;size:64"`
 	UserID           string                 `json:"userId" gorm:"index;size:36"`
 	ResourceID       string                 `json:"resourceId" gorm:"index;size:36"`
 	Provider         string                 `json:"provider" gorm:"size:24"`

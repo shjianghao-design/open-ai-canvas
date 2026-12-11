@@ -27,6 +27,7 @@ import {
     normalizeModelCapabilityConfig,
     officialVideoCapabilityPreset,
     type ImageCapabilityConfig,
+    type ImageLayeringCapabilityConfig,
     type ImageResponseFormat,
     type ModelCapabilityConfig,
     type TextCapabilityConfig,
@@ -160,16 +161,28 @@ export function ModelCapabilityEditor({ value, onChange, protocol, definition, c
                     <ReferenceCard title="音频引用" description={supportsAudioInput ? "输入音频的数量、大小与时长限制" : modes.some((mode) => mode.inputRoles?.includes("voice")) ? "全能参考接受音色 ID，音频文件不可用" : "当前型号不接受音频文件"}>
                         {supportsAudioInput || profile.references.maxAudios > 0 ? (
                             <>
-                                <NumberField label="最大音频引用" value={profile.references.maxAudios} min={0} disabled={disabled} onChange={(value) => updateReferences({ maxAudios: value || 0 })} />
+                                <NumberField label="参考音频最多段数" value={profile.references.maxAudios} min={0} disabled={disabled} onChange={(value) => updateReferences({ maxAudios: value || 0 })} />
                                 <NumberField label="单个音频上限 MB" value={bytesToMB(profile.references.maxAudioBytes)} min={0} disabled={disabled} onChange={(value) => updateReferences({ maxAudioBytes: mbToBytes(value) })} />
-                                <NumberField label="单个音频最长秒数" value={profile.references.maxAudioDurationSeconds} min={0} disabled={disabled} onChange={(value) => updateReferences({ maxAudioDurationSeconds: value || 0 })} />
+                                <NumberField
+                                    label="参考音频总时长上限（秒，0 为不限）"
+                                    value={profile.references.maxTotalAudioDurationSeconds ?? 0}
+                                    min={0}
+                                    disabled={disabled}
+                                    onChange={(value) => updateReferences({ maxTotalAudioDurationSeconds: value ?? 0 })}
+                                />
                             </>
                         ) : null}
                     </ReferenceCard>
                     <ReferenceCard title="视频引用" description="视频数量、大小与时长限制">
-                        <NumberField label="最大视频引用" value={profile.references.maxVideos} min={0} disabled={disabled} onChange={(value) => updateReferences({ maxVideos: value || 0 })} />
+                        <NumberField label="参考视频最多段数" value={profile.references.maxVideos} min={0} disabled={disabled} onChange={(value) => updateReferences({ maxVideos: value || 0 })} />
                         <NumberField label="单个视频上限 MB" value={bytesToMB(profile.references.maxVideoBytes)} min={0} disabled={disabled} onChange={(value) => updateReferences({ maxVideoBytes: mbToBytes(value) })} />
-                        <NumberField label="单个视频最长秒数" value={profile.references.maxVideoDurationSeconds} min={0} disabled={disabled} onChange={(value) => updateReferences({ maxVideoDurationSeconds: value || 0 })} />
+                        <NumberField
+                            label="参考视频总时长上限（秒，0 为不限）"
+                            value={profile.references.maxTotalVideoDurationSeconds ?? 0}
+                            min={0}
+                            disabled={disabled}
+                            onChange={(value) => updateReferences({ maxTotalVideoDurationSeconds: value ?? 0 })}
+                        />
                     </ReferenceCard>
                     <ReferenceCard title="通用限制" description="所有视频请求共用的基础约束">
                         <NumberField label="提示词最大字符数" value={profile.references.promptMaxChars} min={1} disabled={disabled} onChange={(value) => updateReferences({ promptMaxChars: value || 1 })} />
@@ -294,9 +307,15 @@ export function ModelCapabilityEditor({ value, onChange, protocol, definition, c
                 {section === "all" ? (
                     <CapabilityBlock title="视频引用">
                         <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-                            <NumberField label="最大视频引用" value={profile.references.maxVideos} min={0} disabled={disabled} onChange={(value) => updateReferences({ maxVideos: value || 0 })} />
+                            <NumberField label="参考视频最多段数" value={profile.references.maxVideos} min={0} disabled={disabled} onChange={(value) => updateReferences({ maxVideos: value || 0 })} />
                             <NumberField label="单个视频上限 MB" value={bytesToMB(profile.references.maxVideoBytes)} min={0} disabled={disabled} onChange={(value) => updateReferences({ maxVideoBytes: mbToBytes(value) })} />
-                            <NumberField label="单个视频最长秒数" value={profile.references.maxVideoDurationSeconds} min={0} disabled={disabled} onChange={(value) => updateReferences({ maxVideoDurationSeconds: value || 0 })} />
+                            <NumberField
+                                label="参考视频总时长上限（秒，0 为不限）"
+                                value={profile.references.maxTotalVideoDurationSeconds ?? 0}
+                                min={0}
+                                disabled={disabled}
+                                onChange={(value) => updateReferences({ maxTotalVideoDurationSeconds: value ?? 0 })}
+                            />
                         </div>
                     </CapabilityBlock>
                 ) : null}
@@ -323,9 +342,15 @@ export function ModelCapabilityEditor({ value, onChange, protocol, definition, c
 
                     <CapabilityGroup title="音频" description="输入音频的数量、大小与时长限制">
                         <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-                            <NumberField label="最大音频引用" value={profile.references.maxAudios} min={0} disabled={disabled} onChange={(value) => updateReferences({ maxAudios: value || 0 })} />
+                            <NumberField label="参考音频最多段数" value={profile.references.maxAudios} min={0} disabled={disabled} onChange={(value) => updateReferences({ maxAudios: value || 0 })} />
                             <NumberField label="单个音频上限 MB" value={bytesToMB(profile.references.maxAudioBytes)} min={0} disabled={disabled} onChange={(value) => updateReferences({ maxAudioBytes: mbToBytes(value) })} />
-                            <NumberField label="单个音频最长秒数" value={profile.references.maxAudioDurationSeconds} min={0} disabled={disabled} onChange={(value) => updateReferences({ maxAudioDurationSeconds: value || 0 })} />
+                            <NumberField
+                                label="参考音频总时长上限（秒，0 为不限）"
+                                value={profile.references.maxTotalAudioDurationSeconds ?? 0}
+                                min={0}
+                                disabled={disabled}
+                                onChange={(value) => updateReferences({ maxTotalAudioDurationSeconds: value ?? 0 })}
+                            />
                         </div>
                     </CapabilityGroup>
 
@@ -512,6 +537,8 @@ function ImageCapabilityEditor({
                     </section>
                 )}
                 <ImageResponseFormatEditor value={profile.responseFormat} disabled={disabled} onChange={(responseFormat) => update({ responseFormat })} />
+                <ImageLayeringFields title="分层生成" description="一次提示词返回一组同画幅 PNG；只在已验证的线路开启" value={profile.layeredGeneration} minimum={3} disabled={disabled} onChange={(layeredGeneration) => update({ layeredGeneration })} />
+                <ImageLayeringFields title="拆分已有图" description="把一张已有图片拆成一组同画幅图层" value={profile.layerDecomposition} minimum={3} disabled={disabled} onChange={(layerDecomposition) => update({ layerDecomposition })} />
             </div>,
         );
     }
@@ -575,6 +602,17 @@ function ImageCapabilityEditor({
                         <BooleanField label="透明背景" value={profile.transparentBackground} disabled={disabled} onChange={(transparentBackground) => update({ transparentBackground })} />
                         <ImageResponseFormatEditor value={profile.responseFormat} disabled={disabled} onChange={(responseFormat) => update({ responseFormat })} />
                         <ParameterField label="output_format" description="发送 PNG 输出格式" supported={profile.outputFormat.supported} disabled={disabled} onChange={(supported) => update({ outputFormat: { supported } })} />
+                    </ProtocolParameterCard>
+                    <ProtocolParameterCard step="04" title="分层能力" description="仅对已用真实回包验证过的渠道开启；关闭后画布不显示分层入口">
+                        <ImageLayeringFields title="分层生成" description="提示词一次输出同画幅背景与透明前景 PNG" value={profile.layeredGeneration} minimum={3} disabled={disabled} onChange={(layeredGeneration) => update({ layeredGeneration })} />
+                        <ImageLayeringFields
+                            title="拆分已有图"
+                            description="用一张源图拆成同画幅图层，背景层由模型补全遮挡"
+                            value={profile.layerDecomposition}
+                            minimum={3}
+                            disabled={disabled}
+                            onChange={(layerDecomposition) => update({ layerDecomposition })}
+                        />
                     </ProtocolParameterCard>
                 </div>
             </div>,
@@ -949,6 +987,67 @@ function ParameterField({ label, description, supported, disabled, onChange }: {
                 <span>支持</span>
                 <Switch aria-label={`${label}支持`} size="sm" disabled={disabled} checked={supported} onChange={onChange} />
             </label>
+        </div>
+    );
+}
+
+function ImageLayeringFields({
+    title,
+    description,
+    value,
+    minimum,
+    disabled,
+    onChange,
+}: {
+    title: string;
+    description: string;
+    value?: ImageLayeringCapabilityConfig;
+    minimum: number;
+    disabled: boolean;
+    onChange: (value?: ImageLayeringCapabilityConfig) => void;
+}) {
+    const enabled = value?.supported === true;
+    const minLayers = Math.min(6, Math.max(minimum, Math.floor(Number(value?.minLayers) || minimum)));
+    const maxLayers = Math.min(6, Math.max(minLayers, Math.floor(Number(value?.maxLayers) || Math.max(minLayers, 4))));
+    const defaultLayers = Math.min(maxLayers, Math.max(minLayers, Math.floor(Number(value?.defaultLayers) || minLayers)));
+    return (
+        <div className="space-y-2">
+            <ParameterField label={title} description={description} supported={enabled} disabled={disabled} onChange={(supported) => onChange(supported ? { supported: true, minLayers, maxLayers, defaultLayers } : undefined)} />
+            {enabled ? (
+                <div className="grid gap-2 sm:grid-cols-3">
+                    <NumberField
+                        label="最少图层"
+                        value={minLayers}
+                        min={minimum}
+                        max={6}
+                        disabled={disabled}
+                        onChange={(next) => {
+                            const nextMin = Math.min(6, Math.max(minimum, Math.floor(Number(next) || minimum)));
+                            const nextMax = Math.max(nextMin, maxLayers);
+                            onChange({ supported: true, minLayers: nextMin, maxLayers: nextMax, defaultLayers: Math.min(nextMax, Math.max(nextMin, defaultLayers)) });
+                        }}
+                    />
+                    <NumberField
+                        label="最多图层"
+                        value={maxLayers}
+                        min={minimum}
+                        max={6}
+                        disabled={disabled}
+                        onChange={(next) => {
+                            const nextMax = Math.min(6, Math.max(minLayers, Math.floor(Number(next) || minLayers)));
+                            onChange({ supported: true, minLayers, maxLayers: nextMax, defaultLayers: Math.min(nextMax, Math.max(minLayers, defaultLayers)) });
+                        }}
+                    />
+                    <NumberField
+                        label="默认图层数"
+                        value={defaultLayers}
+                        min={minLayers}
+                        max={maxLayers}
+                        disabled={disabled}
+                        onChange={(next) => onChange({ supported: true, minLayers, maxLayers, defaultLayers: Math.min(maxLayers, Math.max(minLayers, Math.floor(Number(next) || minLayers))) })}
+                    />
+                </div>
+            ) : null}
         </div>
     );
 }

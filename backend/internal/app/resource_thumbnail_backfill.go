@@ -156,11 +156,14 @@ dispatch:
 	return counts
 }
 
-// backfillOneThumbnail 处理单个资源。generateResourceThumbnail 不返回错误，
-// 只能通过回写后的 ThumbnailStatus 判断结果：
-//   - ready：缩略图已上传，size 为缩略图字节数；
+// backfillOneThumbnail 处理单个资源。prepareResourceThumbnailWithForce 不返回错误，
+// 只能通过回写后的 ThumbnailStatus 判断结果，因此这里在调用后重新查库读取状态：
+//   - ready：缩略图已生成，size 为缩略图字节数；
 //   - failed：生成失败（内部已落库标记）；
 //   - none 或状态未变：无需生成（原图长边本来就不大，或不是可处理的图片）。
+//
+// 用 force=true：候选集里本就是 none/failed，且缩略图对象键从 `.thumb.jpg` 切到
+// `.thumb-v1.jpg` 后需要允许覆盖重建，避免历史行停留在不可用的旧键上。
 func (s *Service) backfillOneThumbnail(ctx context.Context, resource *model.Resource) (thumbnailBackfillOutcome, int64, any) {
 	if ctx.Err() != nil {
 		return thumbnailBackfillSkipped, 0, nil
@@ -172,14 +175,19 @@ func (s *Service) backfillOneThumbnail(ctx context.Context, resource *model.Reso
 				panicValue = recovered
 			}
 		}()
-		s.generateResourceThumbnail(resource)
+		s.prepareResourceThumbnailWithForce(ctx, resource.ID, true)
 	}()
 	if panicValue != nil {
 		return thumbnailBackfillFailed, 0, panicValue
 	}
-	switch resource.ThumbnailStatus {
+	// 生成结果已落库，重新读一次拿到最新状态（入参快照是查询时刻的旧值）。
+	latest, err := s.repo.Resource(resource.ID)
+	if err != nil || latest == nil {
+		return thumbnailBackfillFailed, 0, nil
+	}
+	switch latest.ThumbnailStatus {
 	case model.ThumbnailStatusReady:
-		return thumbnailBackfillSucceeded, resource.ThumbnailSize, nil
+		return thumbnailBackfillSucceeded, latest.ThumbnailSize, nil
 	case model.ThumbnailStatusFailed:
 		return thumbnailBackfillFailed, 0, nil
 	default:

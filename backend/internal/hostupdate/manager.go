@@ -580,7 +580,8 @@ func (m *Manager) failWithRollback(cause error, targetVersion string, backup Bac
 //     这样至少站点还是可用的，只是没能退回旧版本，明确标记人工介入。
 func (m *Manager) runRollback(targetVersion string, backup Backup, automatic bool) {
 	var failures []error
-	if err := m.compose(m.composePath(), targetVersion, 5*time.Minute, nil, "stop", "web", "backend"); err != nil {
+	stopArgs := append([]string{"stop"}, m.composeServiceArgs("web", "backend", "yingce-agent")...)
+	if err := m.compose(m.composePath(), targetVersion, 5*time.Minute, nil, stopArgs...); err != nil {
 		failures = append(failures, err)
 	}
 
@@ -636,6 +637,11 @@ func (m *Manager) runRollback(targetVersion string, backup Backup, automatic boo
 	}
 	_ = m.saveStateLocked()
 }
+
+// 注意：官方 v1.9.x 把回退抽成 restorePreviousVersion，其顺序是「先换 compose/env
+// 再还原数据库」。定制线保留 runRollback 内联的「先还原数据库、成功后才换配置」，
+// 因为 schema 单向升级：先换配置会让站点停在「旧镜像 + 新 schema」直接起不来。
+// 因此这里不再保留官方的 restorePreviousVersion（未被任何代码引用）。
 
 func (m *Manager) snapshotLocked() Status {
 	current, err := m.currentVersion()

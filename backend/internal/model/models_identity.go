@@ -22,11 +22,13 @@ type User struct {
 	// 一期仅平台管理员手工指定，不做自动升级。
 	// 注意：GORM 默认命名策略把 VIPLevel 映射成 v_ip_level，生产库列名就是 v_ip_level，
 	// finance.go / merchant_commission_admin.go 都按这个列名直接写 SQL，不能改成 vip_level。
-	VIPLevel     int        `json:"vipLevel" gorm:"not null;default:0"`
-	PasswordHash string     `json:"-"`
-	LastLoginAt  *time.Time `json:"lastLoginAt"`
-	CreatedAt    time.Time  `json:"createdAt"`
-	UpdatedAt    time.Time  `json:"updatedAt"`
+	VIPLevel int `json:"vipLevel" gorm:"not null;default:0"`
+	// 仅会员支付事务更新。普通资料保存不能用旧快照覆盖已购买的期限。
+	MembershipUntil *time.Time `json:"-" gorm:"<-:create"`
+	PasswordHash    string     `json:"-"`
+	LastLoginAt     *time.Time `json:"lastLoginAt"`
+	CreatedAt       time.Time  `json:"createdAt"`
+	UpdatedAt       time.Time  `json:"updatedAt"`
 }
 
 type AuthSession struct {

@@ -337,18 +337,18 @@ func completeMultipartUpload(client *awss3.S3, setting storage.Settings, objectK
 }
 
 // maybeStartThumbnail 在资源就绪后异步生成缩略图，不阻塞上传确认响应。
+//
+// 官方 v1.9.x 把缩略图改成了「首次访问时入队」的惰性模型（describePendingResourceThumbnail），
+// 定制线在这里主动入队，让上传完成的图片立刻开始生成、用户打开列表时就有缩略图可看。
+// 入队是幂等的（pending map 去重），队列满则放弃——之后前端请求缩略图时仍会再次入队。
 func (s *Service) maybeStartThumbnail(resource *model.Resource) {
 	if resource == nil || resource.Kind != "image" || resource.Provider == "local" {
 		return
 	}
-	if resource.ThumbnailStatus == model.ThumbnailStatusReady || resource.ThumbnailStatus == model.ThumbnailStatusProcessing {
+	if resource.ThumbnailStatus != "" || !resourceThumbnailEligible(resource) {
 		return
 	}
-	snapshot := *resource
-	go func() {
-		defer func() { _ = recover() }()
-		s.generateResourceThumbnail(&snapshot)
-	}()
+	s.enqueueResourceThumbnail(resource.ID)
 }
 
 // AbortDirectUpload 清理未完成的直传：标记 failed、释放配额并尽力删除远端对象。

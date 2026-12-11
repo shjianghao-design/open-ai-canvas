@@ -26,6 +26,9 @@ func protocolRequestFromInput(input canvasGenerationInput) protocol.GenerationRe
 		resolution = strings.TrimSpace(input.Config.ImageResolution)
 	}
 	if input.Mode == "video" {
+		if !videoDurationSupported(input.VideoCapability) && input.VideoCapability.Processing == nil {
+			input.Config.VideoSeconds = ""
+		}
 		if declared := videoResolutionNameRequest(input.VideoCapability, resolution); declared != "" {
 			resolution = declared
 		}
@@ -34,13 +37,26 @@ func protocolRequestFromInput(input canvasGenerationInput) protocol.GenerationRe
 	if input.Mode == "image" && strings.TrimSpace(input.Config.InterfaceType) == string(model.ChannelInterfaceOpenAIImage) {
 		aspectRatio = normalizePixelSize(aspectRatio)
 	}
+	images := protocolImageReferences(input)
+	if input.Mode == "video" && strings.TrimSpace(input.Config.InterfaceType) == string(model.ChannelInterfaceVolcengineArkSeedance25) {
+		for _, image := range images {
+			if image.Role == "first_frame" || image.Role == "last_frame" {
+				aspectRatio = "adaptive"
+				break
+			}
+		}
+	}
+	operation := input.videoOperation()
+	if input.Mode == "image" && hasLayeredGenerationInput(input) {
+		operation = ImageOperationLayeredGeneration
+	}
 	request := protocol.GenerationRequest{
 		ImageParameters: protocolImageParameterValues(input.Config.ImageParameters),
 		Capability:      protocol.Capability(input.Mode),
 		Model:           input.Config.Model,
 		Prompt:          input.Prompt,
 		Instructions:    strings.TrimSpace(input.Config.SystemPrompt),
-		Images:          protocolImageReferences(input),
+		Images:          images,
 		Videos:          protocolMediaReferences(input.ReferenceVideos, "video"),
 		Audios:          protocolMediaReferences(input.ReferenceAudios, "audio"),
 		AspectRatio:     aspectRatio,
@@ -48,7 +64,7 @@ func protocolRequestFromInput(input canvasGenerationInput) protocol.GenerationRe
 		Quality:         input.Config.Quality,
 		GenerateAudio:   parseBool(input.Config.VideoGenerateAudio, false),
 		Watermark:       parseBool(input.Config.VideoWatermark, false),
-		Operation:       input.videoOperation(),
+		Operation:       operation,
 		// InterfaceType 让声明式插件宿主按协议线格式适配参考素材内容块
 		// （如 Anthropic Messages 用 type=image + source，不用 OpenAI image_url）。
 		InterfaceType: strings.TrimSpace(input.Config.InterfaceType),
@@ -216,10 +232,15 @@ func protocolReferenceRole(role, kind, inferred string) string {
 }
 
 func protocolMediaReference(value providerMedia, kind string, order int) protocol.MediaReference {
+	metadata := map[string]any{"bytes": value.Bytes, "width": value.Width, "height": value.Height, "storageKey": strings.TrimSpace(value.StorageKey)}
+	// An image without a measured duration is a still, not a zero-length clip.
+	if kind != "image" || value.DurationMs > 0 {
+		metadata["durationMs"] = value.DurationMs
+	}
 	return protocol.MediaReference{
 		ID: strings.TrimSpace(value.ID), URL: strings.TrimSpace(value.URL), DataURL: strings.TrimSpace(value.DataURL),
 		Kind: kind, MIMEType: firstNonEmpty(strings.TrimSpace(value.MimeType), strings.TrimSpace(value.Type)), Name: strings.TrimSpace(value.Name), Order: order,
-		Metadata: map[string]any{"bytes": value.Bytes, "width": value.Width, "height": value.Height, "durationMs": value.DurationMs, "storageKey": strings.TrimSpace(value.StorageKey)},
+		Metadata: metadata,
 	}
 }
 

@@ -22,7 +22,8 @@ func openMerchantLedgerTestDB(t *testing.T) *gorm.DB {
 	return db
 }
 
-// 全新库必须能从 0 一路跑到 122，并且商户表与工作流迁移都落在新编号上。
+// 全新库必须能从 0 一路跑到 140（合并 v1.9.2 后的末位版本），并且商户表与工作流迁移都落在新编号上。
+// 编号沿革：定制线依次占用 75-86 → 111-124 → 127-140，本断言随之三次平移。
 func TestMigrateSchemaFreshDatabaseReachesMerchantLedgerTail(t *testing.T) {
 	db := openMerchantLedgerTestDB(t)
 	if err := MigrateSchema(db); err != nil {
@@ -38,7 +39,7 @@ func TestMigrateSchemaFreshDatabaseReachesMerchantLedgerTail(t *testing.T) {
 	for _, want := range []struct {
 		version int64
 		name    string
-	}{{111, "canvas_workflow_templates"}, {116, "merchant_tenancy_base"}, {122, "merchant_site_custom_domain"}} {
+	}{{127, "canvas_workflow_templates"}, {132, "merchant_tenancy_base"}, {138, "merchant_site_custom_domain"}} {
 		var record schemaMigration
 		if err := db.First(&record, "version = ?", want.version).Error; err != nil {
 			t.Fatalf("read migration %d: %v", want.version, err)

@@ -12,15 +12,16 @@ import (
 )
 
 var (
-	ErrInsufficientCredits     = errors.New("积分不足，请先充值")
-	ErrRedeemCodeInvalid       = errors.New("兑换码无效或已使用")
-	ErrActiveTaskLimit         = errors.New("同时进行的任务数已达上限，请等待已有任务完成")
-	ErrTaskNotRetryable        = errors.New("该任务当前状态不支持重试")
-	ErrTaskBillingReview       = errors.New("上一次调用费用仍需核对")
-	ErrBillingStateConflict    = errors.New("计费状态已变化，请刷新后重试")
-	ErrBillingUsageUnavailable = errors.New("暂时无法获取用量，计费未完成")
-	ErrBillingChargeLimit      = errors.New("本次费用超过授权上限，已拒绝扣费")
-	ErrChannelModelInUse       = errors.New("该渠道模型正在被使用，无法删除或停用")
+	ErrInsufficientCredits        = errors.New("积分不足，请先充值")
+	ErrRedeemCodeInvalid          = errors.New("兑换码无效或已使用")
+	ErrRedeemBatchAlreadyRedeemed = errors.New("该批次兑换码每个账号限兑换一次")
+	ErrActiveTaskLimit            = errors.New("同时进行的任务数已达上限，请等待已有任务完成")
+	ErrTaskNotRetryable           = errors.New("该任务当前状态不支持重试")
+	ErrTaskBillingReview          = errors.New("上一次调用费用仍需核对")
+	ErrBillingStateConflict       = errors.New("计费状态已变化，请刷新后重试")
+	ErrBillingUsageUnavailable    = errors.New("暂时无法获取用量，计费未完成")
+	ErrBillingChargeLimit         = errors.New("本次费用超过授权上限，已拒绝扣费")
+	ErrChannelModelInUse          = errors.New("该渠道模型正在被使用，无法删除或停用")
 )
 
 // 先抢占唯一业务键再更新账户，确保注册和签到奖励在多实例并发下只入账一次。
@@ -140,6 +141,9 @@ func (r *Repository) CreateTaskWithCreditReservation(task *model.Task, order *mo
 		if err := tx.Create(task).Error; err != nil {
 			return err
 		}
+		if err := repo.syncTaskResourceReferences(task, true); err != nil {
+			return err
+		}
 		if task.Operation == "cloud_agent" && task.ProjectID != "" {
 			repo.canvasChanged(task.UserID, task.ProjectID)
 		}
@@ -166,6 +170,9 @@ func (r *Repository) CreateTaskWithActiveLimit(task *model.Task, activeTaskLimit
 			return err
 		}
 		if err := tx.Create(task).Error; err != nil {
+			return err
+		}
+		if err := repo.syncTaskResourceReferences(task, true); err != nil {
 			return err
 		}
 		if task.Operation == "cloud_agent" && task.ProjectID != "" {
@@ -223,6 +230,9 @@ func (r *Repository) RetryTaskWithBilling(userID string, prepared *model.Task, o
 			"provider_request_id": "", "poll_stage": "", "next_poll_at": nil,
 			"provider_cancel_status": "", "provider_cancel_error": "", "provider_cancel_attempts": 0,
 			"provider_cancel_requested_at": nil, "provider_cancelled_at": nil, "provider_cancel_next_check_at": nil,
+			// attempts 只统计当前 route run 的领取次数；新 run 必须重新计数，
+			// 否则首次领取就会被 createDirectTaskAttempt 当成旧任务缺少提交记录。
+			"attempts":                  0,
 			"route_run":                 gorm.Expr("route_run + ?", 1),
 			"logical_model_revision_id": prepared.LogicalModelRevisionID, "route_id": prepared.RouteID,
 			"channel_model_id": prepared.ChannelModelID, "input_json": prepared.InputJSON, "protocol_binding_json": prepared.ProtocolBindingJSON,
@@ -243,6 +253,9 @@ func (r *Repository) RetryTaskWithBilling(userID string, prepared *model.Task, o
 		}
 		if updated.RowsAffected != 1 {
 			return ErrTaskNotRetryable
+		}
+		if err := New(tx).resyncTaskResourceReferences(taskID); err != nil {
+			return err
 		}
 		if err := tx.Delete(&model.TaskTextDelta{}, "user_id = ? AND task_id = ?", userID, taskID).Error; err != nil {
 			return err

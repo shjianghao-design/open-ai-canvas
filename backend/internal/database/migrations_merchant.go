@@ -56,11 +56,19 @@ func migrateMerchantTenancyBase(db *gorm.DB) error {
 	}
 	// 旧客户归属回填：只补缺失，不覆盖既有归属（幂等，可重复执行）。
 	// 历史订单不回填商户快照——升级前订单保持原值，不补造历史分佣。
-	if err := db.Exec(`INSERT INTO user_merchant_assignments (user_id, merchant_id, version, assigned_at, updated_at)
-		SELECT u.id, ?, 1, COALESCE(u.created_at, CURRENT_TIMESTAMP), CURRENT_TIMESTAMP
+	//
+	// assigned_at 优先沿用 users.created_at（保留客户注册时间语义），但列不一定存在：
+	// 真实库由 1 号迁移建表必然有该列；而部分升级用例的历史库快照只建了 users(id, user_group)。
+	// 迁移不能因此硬失败，缺失时退回 CURRENT_TIMESTAMP。
+	assignedAt := "CURRENT_TIMESTAMP"
+	if db.Migrator().HasColumn("users", "created_at") {
+		assignedAt = "COALESCE(u.created_at, CURRENT_TIMESTAMP)"
+	}
+	backfill := fmt.Sprintf(`INSERT INTO user_merchant_assignments (user_id, merchant_id, version, assigned_at, updated_at)
+		SELECT u.id, ?, 1, %s, CURRENT_TIMESTAMP
 		FROM users u
-		WHERE NOT EXISTS (SELECT 1 FROM user_merchant_assignments a WHERE a.user_id = u.id)`,
-		platform.ID).Error; err != nil {
+		WHERE NOT EXISTS (SELECT 1 FROM user_merchant_assignments a WHERE a.user_id = u.id)`, assignedAt)
+	if err := db.Exec(backfill, platform.ID).Error; err != nil {
 		return fmt.Errorf("回填旧客户归属：%w", err)
 	}
 	return nil

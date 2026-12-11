@@ -78,13 +78,14 @@ func TestMigrateSchemaMerchantTablesOnFreshDatabase(t *testing.T) {
 }
 
 // TestMigrateSchemaMerchantUpgradesExistingDatabase 模拟升级前旧库：先建到最新版本，
-// 造存量用户和存量订单，删 116 号记录后升级——旧客户回填归属，历史订单原值不动。
+// 造存量用户和存量订单，删 132 号记录后升级——旧客户回填归属，历史订单原值不动。
 //
-// 版本号变更史：62 → 80（避开主线 62）→ 116（合并上游 1.8.7.2，避开官方 75-110）。
+// 版本号变更史：62 → 80（避开主线 62）→ 116（合并上游 1.8.7.2，避开官方 75-110）
+// → 132（合并上游 v1.9.2，官方新增 111-126，定制线顺延到 127-140）。
 // 本测试验证的是「升级路径」而非具体编号，跟着改即可。
 func TestMigrateSchemaMerchantUpgradesExistingDatabase(t *testing.T) {
 	db := merchantTestDB(t)
-	// 先用当前代码建出商户表的库，随后删表 + 删 116 号记录，等价于升级前旧库 + 存量数据。
+	// 先用当前代码建出商户表的库，随后删表 + 删 132 号记录，等价于升级前旧库 + 存量数据。
 	if err := MigrateSchema(db); err != nil {
 		t.Fatal(err)
 	}
@@ -114,7 +115,7 @@ func TestMigrateSchemaMerchantUpgradesExistingDatabase(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := db.Where("version = ?", 116).Delete(&schemaMigration{}).Error; err != nil {
+	if err := db.Where("version = ?", 132).Delete(&schemaMigration{}).Error; err != nil {
 		t.Fatal(err)
 	}
 

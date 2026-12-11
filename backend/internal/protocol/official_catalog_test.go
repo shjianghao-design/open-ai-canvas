@@ -226,6 +226,76 @@ func TestOfficialUberLLMChatProfile(t *testing.T) {
 	}
 }
 
+func TestOfficialLLMTRChatProfile(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("..", "..", "..", "plugin-packages", "llmtr-chat.yingce-plugin"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pkg, err := ParsePluginPackage(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	provider := pkg.Manifest.Contributes.Providers[0]
+	if provider.ID != "llmtr-chat" || provider.BaseURL != "https://llmtr.com" || provider.Auth.Type != "bearer" {
+		t.Fatalf("LLMTR provider metadata = %#v", provider)
+	}
+
+	adapter := officialPackageAdapter(t, "llmtr-chat.yingce-plugin", "llmtr-chat")
+	spec, err := adapter.BuildCreate(context.Background(), RequestContext{Request: GenerationRequest{
+		Model:    "qwen/qwen3.8-flash",
+		Messages: []Message{{Role: "user", Content: "hello"}},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := manifestTestBody(t, spec)
+	if spec.Method != "POST" || spec.Path != "/v1/chat/completions" || body["model"] != "qwen/qwen3.8-flash" {
+		t.Fatalf("LLMTR request = %#v, body = %#v", spec, body)
+	}
+	result, err := adapter.ParseCreate(context.Background(), []byte(`{"choices":[{"message":{"content":"llmtr ok"}}],"usage":{"total_tokens":3}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Status != StatusSucceeded || result.Result == nil || result.Result.Text != "llmtr ok" {
+		t.Fatalf("LLMTR response = %#v", result)
+	}
+}
+
+func TestOfficialWorldRouterChatProfile(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("..", "..", "..", "plugin-packages", "worldrouter-chat.yingce-plugin"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pkg, err := ParsePluginPackage(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	provider := pkg.Manifest.Contributes.Providers[0]
+	if provider.ID != "worldrouter-chat" || provider.BaseURL != "https://inference-api.worldrouter.ai" || provider.Auth.Type != "bearer" {
+		t.Fatalf("WorldRouter provider metadata = %#v", provider)
+	}
+
+	adapter := officialPackageAdapter(t, "worldrouter-chat.yingce-plugin", "worldrouter-chat")
+	spec, err := adapter.BuildCreate(context.Background(), RequestContext{Request: GenerationRequest{
+		Model:    "deepseek-v4-flash",
+		Messages: []Message{{Role: "user", Content: "hello"}},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := manifestTestBody(t, spec)
+	if spec.Method != "POST" || spec.Path != "/v1/chat/completions" || body["model"] != "deepseek-v4-flash" {
+		t.Fatalf("WorldRouter request = %#v, body = %#v", spec, body)
+	}
+	result, err := adapter.ParseCreate(context.Background(), []byte(`{"choices":[{"message":{"content":"worldrouter ok"}}],"usage":{"total_tokens":3}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Status != StatusSucceeded || result.Result == nil || result.Result.Text != "worldrouter ok" {
+		t.Fatalf("WorldRouter response = %#v", result)
+	}
+}
+
 func TestOfficialMiniMaxH3ImageProfile(t *testing.T) {
 	data, err := os.ReadFile(filepath.Join("..", "..", "..", "plugin-packages", "minimax-h3-image.yingce-plugin"))
 	if err != nil {
@@ -1020,6 +1090,66 @@ func TestOfficialGeminiImagePrefersQualityOverVideoResolution(t *testing.T) {
 				t.Fatalf("imageSize = %#v, want %q", imageConfig["imageSize"], tt.wantSize)
 			}
 		})
+	}
+}
+
+func TestOfficialGeminiImageLayeredGenerationContract(t *testing.T) {
+	adapter := officialPackageAdapter(t, "google-gemini-image.yingce-plugin", "gemini-image")
+	request := GenerationRequest{
+		Model:       "gemini-nano-banana-3",
+		Prompt:      "layered poster",
+		AspectRatio: "16:9",
+		Quality:     "2k",
+		Operation:   "layered_generation",
+	}
+	create, err := adapter.BuildCreate(context.Background(), RequestContext{Request: request})
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := manifestTestBody(t, create)
+	generationConfig, _ := body["generationConfig"].(map[string]any)
+	imageConfig, _ := generationConfig["imageConfig"].(map[string]any)
+	outputOptions, _ := imageConfig["imageOutputOptions"].(map[string]any)
+	if outputOptions["mimeType"] != "image/png" {
+		t.Fatalf("layered imageOutputOptions = %#v", outputOptions)
+	}
+	thinkingConfig, _ := generationConfig["thinkingConfig"].(map[string]any)
+	if thinkingConfig["thinkingLevel"] != "HIGH" || thinkingConfig["includeThoughts"] != false {
+		t.Fatalf("layered thinkingConfig = %#v", thinkingConfig)
+	}
+
+	request.Operation = "image"
+	ordinary, err := adapter.BuildCreate(context.Background(), RequestContext{Request: request})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ordinaryBody := manifestTestBody(t, ordinary)
+	ordinaryGeneration, _ := ordinaryBody["generationConfig"].(map[string]any)
+	ordinaryImage, _ := ordinaryGeneration["imageConfig"].(map[string]any)
+	if ordinaryImage["imageOutputOptions"] != nil || ordinaryGeneration["thinkingConfig"] != nil {
+		t.Fatalf("ordinary request received layering options: %#v", ordinaryGeneration)
+	}
+}
+
+func TestOfficialGeminiImageFiltersThoughtMedia(t *testing.T) {
+	adapter := officialPackageAdapter(t, "google-gemini-image.yingce-plugin", "gemini-image")
+	created, err := adapter.ParseCreate(context.Background(), []byte(`{
+		"candidates":[{"content":{"parts":[
+			{"thought":true,"text":"plan"},
+			{"thought":true,"inlineData":{"mimeType":"image/png","data":"VEhPVUdIVA=="}},
+			{"text":"done"},
+			{"inlineData":{"mimeType":"image/png","data":"TEFZRVIw"}},
+			{"inlineData":{"mimeType":"image/png","data":"TEFZRVIx"}}
+		]}}]
+	}`))
+	if err != nil || created.Result == nil {
+		t.Fatalf("ParseCreate() = %#v, %v", created, err)
+	}
+	if len(created.Result.Images) != 2 || created.Result.Images[0].DataURL != "data:image/png;base64,TEFZRVIw" || created.Result.Images[1].DataURL != "data:image/png;base64,TEFZRVIx" {
+		t.Fatalf("layered images = %#v", created.Result.Images)
+	}
+	if created.Result.Text != "done" {
+		t.Fatalf("visible text = %q", created.Result.Text)
 	}
 }
 

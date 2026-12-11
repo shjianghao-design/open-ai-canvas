@@ -17,6 +17,7 @@ import { normalizeTierResolution } from "@/lib/model-pricing";
 export function PriceTierFields({
     index,
     ordinal,
+    id,
     form,
     capability,
     protocol,
@@ -27,6 +28,7 @@ export function PriceTierFields({
 }: {
     index: number;
     ordinal: number;
+    id?: string;
     form: FormInstance<FormValues>;
     capability: EditableCapability | undefined;
     protocol: ModelProtocol | undefined;
@@ -59,7 +61,7 @@ export function PriceTierFields({
     const amountsComplete = Boolean(watchedTier && priceTierAmountsComplete(capability, watchedTier, referenceVideoBilling));
     const requirePrice = priceConfigured || tierEnabled;
     return (
-        <article className="admin-price-tier-card">
+        <article id={id} tabIndex={-1} aria-label={`价格档 ${ordinal}`} className="admin-price-tier-card">
             <header className="admin-price-tier-card-header">
                 <Form.Item name={[index, "priceConfigured"]} hidden valuePropName="checked">
                     <Switch />
@@ -314,7 +316,7 @@ const fpsBandOptions = [
 
 function operationOptions(capability: EditableCapability | undefined) {
     const options = [{ label: "任意生成方式", value: "*" }];
-    if (capability === "image") return [...options, { label: "文生图", value: "text_to_image" }, { label: "图生图", value: "image_to_image" }];
+    if (capability === "image") return [...options, { label: "文生图", value: "text_to_image" }, { label: "图生图", value: "image_to_image" }, { label: "分层生成", value: "layered_generation" }, { label: "拆分已有图", value: "layer_decomposition" }];
     if (capability === "video")
         return [...options, { label: "文生视频", value: "text_to_video" }, { label: "图生视频", value: "image_to_video" }, { label: "视频生视频", value: "video_to_video" }, { label: "画质增强", value: "enhance" }, { label: "相对深度", value: "depth" }];
     if (capability === "text") return [...options, { label: "文本生成", value: "text_generation" }];

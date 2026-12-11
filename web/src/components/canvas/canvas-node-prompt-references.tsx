@@ -81,11 +81,6 @@ export function ReferenceToolsPopover({
     );
 }
 
-export function referenceShelfHeading(references: CanvasResourceReference[]) {
-    const label = references.every((reference) => reference.kind === "image" || reference.kind === "character") ? "参考图" : "参考素材";
-    return `${label} · ${references.length}`;
-}
-
 export function ConnectedReferenceShelf({
     targetNodeId,
     references,
@@ -246,7 +241,7 @@ export function ConnectedReferenceShelf({
                                 </button>
                                 <button type="button" className="canvas-node-reference-label" aria-label={`插入 @${reference.label}`} title={`插入 @${reference.label}`} onClick={() => onInsert(reference)}>
                                     <span className="opacity-55">@</span>
-                                    <span className="truncate">{reference.label}</span>
+                                    <span className="truncate">{reference.displayLabel || reference.title || reference.label}</span>
                                 </button>
                                 {onRemove ? (
                                     <button
