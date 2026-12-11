@@ -11591,3 +11591,244 @@ html[data-magicui-theme-vt="active"] .admin-shell * {
         padding: 24px 20px 40px;
     }
 }
+
+/* 验证方式分区内的分组标题：把「登录验证」与「注册验证」两段明显隔开，避免五个开关连排难以分辨归属。 */
+.admin-access-verification-group {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 18px 20px 4px;
+}
+
+.admin-access-verification-group + .admin-access-registration-policy {
+    border-top: 1px solid var(--admin-divider);
+}
+
+/* 短信服务页：渠道列表、模板标签、试发弹窗。 */
+.sms-settings-page {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    padding-bottom: 32px;
+}
+
+.sms-channel-cell {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+}
+
+.sms-channel-cell strong {
+    font-weight: 600;
+    color: var(--admin-text-primary);
+}
+
+.sms-channel-cell span {
+    font-size: 12px;
+    color: var(--admin-text-muted);
+}
+
+.sms-template-tags {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+}
+
+.sms-template-tag {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 8px;
+    border-radius: var(--r-sm, 6px);
+    background: var(--admin-layer-2);
+    border: 1px solid var(--admin-card-border);
+    font-size: 12px;
+    color: var(--admin-text-secondary);
+    white-space: nowrap;
+}
+
+.sms-scene-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+    gap: 12px;
+}
+
+.sms-scene-card {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 14px 16px;
+    border: 1px solid var(--admin-divider);
+    border-radius: var(--r-lg, 10px);
+    background: var(--admin-layer-1);
+}
+
+.sms-scene-card-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.sms-scene-card small {
+    color: var(--admin-text-muted);
+    font-size: 12px;
+    line-height: 1.5;
+}
+
+/* 渠道表单 */
+.sms-channel-form {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    padding-bottom: 8px;
+}
+
+.sms-field {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.sms-field > span {
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--admin-text-primary);
+}
+
+.sms-field > small,
+.sms-field-hint {
+    font-size: 12px;
+    color: var(--admin-text-muted);
+    line-height: 1.5;
+}
+
+.sms-field-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 12px;
+}
+
+.sms-template-block {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 14px;
+    border: 1px solid var(--admin-divider);
+    border-radius: var(--r-lg, 10px);
+}
+
+.sms-template-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+}
+
+.sms-template-head > div {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.sms-template-head small {
+    font-size: 12px;
+    color: var(--admin-text-muted);
+    line-height: 1.5;
+}
+
+.sms-template-row {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 10px;
+    border: 1px solid var(--admin-divider);
+    border-radius: var(--r-md, 8px);
+    background: var(--admin-layer-1);
+}
+
+.sms-template-row-head {
+    display: grid;
+    grid-template-columns: 130px 1fr auto;
+    align-items: center;
+    gap: 8px;
+}
+
+.sms-param-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding-left: 10px;
+    border-left: 2px solid var(--admin-divider);
+}
+
+.sms-param-row {
+    display: grid;
+    grid-template-columns: 1fr 150px auto;
+    align-items: center;
+    gap: 8px;
+}
+
+/* 试发确认弹窗：真实计费操作，用遮罩强制确认。 */
+.sms-test-modal-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 1000;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 24px;
+    background: rgb(0 0 0 / 45%);
+}
+
+.sms-test-modal {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    width: min(420px, 100%);
+    padding: 22px;
+    border-radius: var(--r-lg, 12px);
+    background: var(--admin-layer-1);
+    border: 1px solid var(--admin-card-border);
+    box-shadow: var(--admin-card-shadow);
+}
+
+.sms-test-modal h3 {
+    margin: 0;
+    font-size: 16px;
+    font-weight: 600;
+    color: var(--admin-text-primary);
+}
+
+.sms-test-modal p {
+    margin: 0;
+    font-size: 12px;
+    line-height: 1.6;
+    color: var(--admin-text-muted);
+}
+
+.sms-test-modal-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+}
+
+@media (width <= 720px) {
+    .sms-field-grid,
+    .sms-template-row-head,
+    .sms-param-row {
+        grid-template-columns: 1fr;
+    }
+}
+
+.admin-access-inline-link {
+    margin-left: 6px;
+    color: var(--admin-status-info);
+    text-decoration: underline;
+    text-underline-offset: 2px;
+    white-space: nowrap;
+}
+
+.admin-access-inline-link:hover {
+    opacity: 0.8;
+}

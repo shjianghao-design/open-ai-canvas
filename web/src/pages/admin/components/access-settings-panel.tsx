@@ -2,13 +2,14 @@ import { App, Button, Form, Input, Skeleton } from "antd";
 import { Switch } from "@/pages/admin/ui/controls";
 import { AlertTriangle, AppWindow, BadgeCheck, Check, ChevronDown, FileText, Globe2, KeyRound, LockKeyhole, Mail, MailCheck, PanelsTopLeft, RefreshCw, RotateCcw, Save, ShieldCheck, Smartphone, UserPlus, UsersRound } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { useBlocker } from "react-router";
+import { Link, useBlocker } from "react-router";
 
 import { cn } from "@/lib/utils";
 import { useAppearanceStore } from "@/stores/use-appearance-store";
 import { getAdminLinuxDOSetting, getAdminRegistrationSetting, updateAdminLinuxDOSetting, updateAdminRegistrationSetting, type LinuxDOSetting, type RegistrationSetting } from "@/services/api/wallet";
 import type { AuthLoginMode } from "@/services/api/auth";
 import { getVerificationPolicy, policyEquals, policyValidationError, resolvePolicyToggle, saveVerificationPolicy, type PolicyToggleKey, type VerificationPolicy } from "@/services/api/verification";
+import { listSmsChannels, smsSceneReady } from "@/services/api/sms";
 import { useAuthSettingsStore } from "@/stores/use-auth-settings-store";
 import { AdminStatusBadge, configuredSecretText, SettingsSectionCard } from "./admin-ui";
 import { Select } from "@/components/ui/base/select";
@@ -63,6 +64,8 @@ export default function AccessSettingsPanel() {
     const [policy, setPolicy] = useState<VerificationPolicy | null>(null);
     const [savingPolicy, setSavingPolicy] = useState<PolicyToggleKey | "">("");
     const [policyError, setPolicyError] = useState("");
+    /** 短信渠道就绪状态：undefined 表示未知（读取失败），不据此阻断保存，交由后端判定。 */
+    const [smsReady, setSmsReady] = useState<{ login: boolean; register: boolean } | undefined>(undefined);
     const [dirty, setDirty] = useState(false);
     const [draftLinuxDOEnabled, setDraftLinuxDOEnabled] = useState(false);
     const [agreementTitle, setAgreementTitle] = useState("");
@@ -82,15 +85,18 @@ export default function AccessSettingsPanel() {
             else setRefreshing(true);
             setLoadError("");
             try {
-                const [linuxdoData, registrationData, wechatData, captchaData, policyData] = await Promise.all([
+                const [linuxdoData, registrationData, wechatData, captchaData, policyData, channelData] = await Promise.all([
                     getAdminLinuxDOSetting(),
                     getAdminRegistrationSetting(),
                     getAdminWechatSetting(),
                     getAdminCaptchaSetting(),
                     // 验证方式策略读取失败不应拖垮其余配置：退化为 null，该分区单独提示暂不可用。
                     getVerificationPolicy().catch(() => null),
+                    // 渠道列表用于在开启短信开关前给出精确的就绪状态；读取失败则不阻断，交给后端判定。
+                    listSmsChannels().catch(() => null),
                 ]);
                 if (requestVersion !== requestVersionRef.current) return;
+                setSmsReady(channelData ? { login: smsSceneReady(channelData, "login"), register: smsSceneReady(channelData, "register") } : undefined);
                 setLinuxdo(linuxdoData.setting);
                 setWechat(wechatData.setting);
                 setCaptcha(captchaData);
@@ -275,10 +281,16 @@ export default function AccessSettingsPanel() {
         if (!policy || savingPolicy) return;
         const next = resolvePolicyToggle(policy, key, value);
         if (policyEquals(next, policy)) return;
-        const blocked = policyValidationError(next);
+        // 短信就绪按“本次改动涉及的所有场景”判定：登录只依赖 login，注册与双验证依赖 register。
+        // 两者都要检查，否则只开了登录场景时仍会被放行，提交后由后端返回 400。
+        const missing: string[] = [];
+        if (smsReady && next.smsLogin && !smsReady.login) missing.push("验证码登录");
+        if (smsReady && (next.smsRegistration || next.smsAndEmailRegistration) && !smsReady.register) missing.push("手机号注册");
+        const blocked = policyValidationError(next, { sms: missing.length ? false : undefined });
         if (blocked) {
-            setPolicyError(blocked);
-            message.error(blocked);
+            const detail = missing.length ? `短信渠道尚未就绪：缺少「${missing.join("」「")}」场景的可用渠道，请先到「短信服务」配置` : blocked;
+            setPolicyError(detail);
+            message.error(detail);
             return;
         }
         setPolicyError("");
@@ -651,6 +663,19 @@ export default function AccessSettingsPanel() {
                         ) : null}
                         {policy ? (
                             <>
+                        {smsReady && (!smsReady.login || !smsReady.register) ? (
+                            <div className="admin-access-inline-alert" role="status">
+                                <Smartphone className="size-4 shrink-0" aria-hidden="true" />
+                                <span>
+                                    短信渠道{smsReady.login ? "可支持验证码登录" : "尚未支持验证码登录"}、{smsReady.register ? "可支持手机号注册" : "尚未支持手机号注册"}。
+                                    {!smsReady.register || !smsReady.login ? (
+                                        <Link to="/admin/settings/sms" className="admin-access-inline-link">
+                                            去「短信服务」配置渠道与模板
+                                        </Link>
+                                    ) : null}
+                                </span>
+                            </div>
+                        ) : null}
                         <div className="admin-access-verification-group">
                             <strong>登录验证方式</strong>
                             <p>关闭后该方式不出现在登录页，已登录会话不受影响。</p>

@@ -73,10 +73,11 @@ export function resolvePolicyToggle(policy: VerificationPolicy, key: PolicyToggl
 
 /**
  * 前端预检，与后端 UpdateVerificationPolicy 的校验顺序一致；返回 null 表示可以提交。
- * 依赖类失败不是前端能绕过的：后端在渠道未就绪时会直接拒绝整组策略，
- * 所以这里必须提前拦下并给出下一步动作，而不是让管理员点了开关再吃 400。
+ * 依赖就绪状态由调用方注入：渠道/邮件是否可用是运行期事实，不能写死成常量，
+ * 否则管理员即使在「短信服务」里配好了渠道，这里仍会一直拦住保存。
+ * 未注入时按“就绪”处理，交由后端给出权威判定，避免前端凭猜测阻断合法配置。
  */
-export function policyValidationError(policy: VerificationPolicy): string | null {
+export function policyValidationError(policy: VerificationPolicy, readiness?: { sms?: boolean; email?: boolean }): string | null {
     const registerMethodCount = [policy.smsRegistration, policy.emailRegistration].filter(Boolean).length;
     if (policy.smsAndEmailRegistration && registerMethodCount > 0) {
         return "短信+邮箱同时验证不能与单一验证注册同时开启：请先关闭“允许手机号注册”和“允许邮箱注册”";
@@ -84,11 +85,11 @@ export function policyValidationError(policy: VerificationPolicy): string | null
     if (!policy.smsLogin && !policy.emailLogin && registerMethodCount === 0 && !policy.smsAndEmailRegistration) {
         return "至少需要开启一种登录或注册验证方式，否则登录页与注册页都将没有可用方式";
     }
-    if (policy.smsLogin || policy.smsRegistration || policy.smsAndEmailRegistration) {
-        return "开启短信验证前，请先在插件管理启用“阿里云短信”或“腾讯云短信”，并配置含对应场景模板的短信渠道";
+    if (readiness?.sms === false && (policy.smsLogin || policy.smsRegistration || policy.smsAndEmailRegistration)) {
+        return "短信渠道尚未就绪：请先在「短信服务」页新建渠道并为对应场景配置模板，之后即可开启短信验证";
     }
-    if (policy.emailLogin || policy.emailRegistration || policy.smsAndEmailRegistration) {
-        return "开启邮箱验证前，请先在邮件设置中配置并开启邮件服务";
+    if (readiness?.email === false && (policy.emailLogin || policy.emailRegistration || policy.smsAndEmailRegistration)) {
+        return "邮件服务尚未开启：请先在「邮件服务」页配置 SMTP，之后即可开启邮箱验证";
     }
     return null;
 }
