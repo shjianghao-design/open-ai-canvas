@@ -138,6 +138,11 @@ func run(ctx context.Context) error {
 	r.Use(corsMiddleware)
 	handler.ConfigureRuntime(svc)
 	api := r.Group("/api")
+	// 桌面客户端版本协商：只作用于 /api，静态资源与首页保持可达，
+	// 否则被拦截的用户连「去下载新版本」的页面都打不开。
+	// 下限为空（默认）时不生效，便于先上线观察再逐步收紧。
+	handler.SetDesktopMinimumVersion(env("CANVAS_DESKTOP_MIN_VERSION", ""))
+	api.Use(handler.DesktopVersionGateForAPI())
 	status := newSystemStatus(db, svc)
 	registerSystemStatusRoutes(api, status)
 	handler.RegisterOAuthCallbackRoutes(r, svc)
