@@ -59,6 +59,14 @@ export function initializeClientDiagnostics() {
             }
             const traceId = activeTraceId;
             setTraceHeader(config, traceId);
+            // 桌面端每个请求带上客户端版本，后端据此判断是否过旧并返回 426。
+            // 只在桌面环境设置：Web 端不带这个头，后端就完全跳过版本协商，
+            // 保证现有网页用户行为零变化。
+            const desktopApi = typeof window !== "undefined" ? window.yingceDesktop : undefined;
+            if (desktopApi?.version) {
+                config.headers = config.headers ?? {};
+                (config.headers as Record<string, string>)["X-Desktop-Version"] = desktopApi.version;
+            }
             requestMeta.set(config, { startedAt: performance.now(), traceId });
             return config;
         },
@@ -105,9 +113,50 @@ export function initializeClientDiagnostics() {
                 requestId: response ? readHeader(response.headers, "x-request-id") : undefined,
                 traceId: meta?.traceId,
             });
+            // 桌面端版本过低：后端返回 426，触发强制升级。
+            // 必须放在这里（统一请求出口），否则每个接口都要各自处理一遍，
+            // 漏一处就会让老客户端在某个页面上静默失败。
+            if (response?.status === 426) {
+                handleDesktopUpgradeRequired(response.headers);
+            }
             return Promise.reject(error);
         },
     );
+}
+
+/** 防止一屏并发请求各自触发一次升级检查。 */
+let upgradePrompted = false;
+
+/**
+ * 处理桌面端版本过低（426）。
+ *
+ * 只在桌面客户端里生效：Web 版本刷新即更新，不存在版本落后问题，
+ * 若把这段逻辑也跑在浏览器里，会误弹一个用户无法处理的升级提示。
+ *
+ * 只触发一次：一个页面通常并发发起十几个请求，全部返回 426 时
+ * 如果每个都去调升级检查，会打出一串重复对话框。
+ */
+function handleDesktopUpgradeRequired(headers: unknown) {
+    if (upgradePrompted) return;
+    const api = typeof window !== "undefined" ? window.yingceDesktop : undefined;
+    if (!api) return; // Web 环境直接忽略
+    upgradePrompted = true;
+
+    const minVersion = readHeader(headers, "x-desktop-min-version") ?? "";
+    recordDiagnosticEvent({
+        level: "error",
+        category: "runtime",
+        message: minVersion
+            ? `客户端版本过低，需要升级到 ${minVersion}`
+            : "客户端版本过低，需要升级",
+    });
+
+    // requireUpgrade 会禁用应用内操作并拉起更新流程；
+    // 失败时桌面端主进程会给出「前往官网下载」的兜底出口。
+    void api.updater.requireUpgrade().catch(() => {
+        // 升级流程本身出错不应再抛到业务代码里，避免掩盖原始的 426。
+        upgradePrompted = false;
+    });
 }
 
 export function setDiagnosticUserScope(userId: string) {
