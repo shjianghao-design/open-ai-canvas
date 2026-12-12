@@ -1,0 +1,96 @@
+/**
+ * Preload：渲染层与主进程之间唯一的通道。
+ *
+ * 安全原则：
+ *   - 只暴露语义化方法，不暴露 ipcRenderer 本体（否则等于关掉沙箱）。
+ *   - 所有参数在主进程侧重新校验，preload 的类型声明只是编辑器提示，不构成信任边界。
+ *   - 不暴露任何文件系统路径拼接能力，只允许「打开约定的几个目录」。
+ */
+
+import { contextBridge, ipcRenderer, type IpcRendererEvent } from "electron";
+
+type Unsubscribe = () => void;
+
+function on(channel: string, handler: (...args: unknown[]) => void): Unsubscribe {
+	// 包一层是为了让渲染层拿不到 IpcRendererEvent（其中含 sender，可用于反查主进程）。
+	const listener = (_event: IpcRendererEvent, ...args: unknown[]) => handler(...args);
+	ipcRenderer.on(channel, listener);
+	return () => ipcRenderer.removeListener(channel, listener);
+}
+
+const api = {
+	/** 运行环境标识，渲染层据此启用桌面端分支（下载路径、剪贴板、快捷键提示等）。 */
+	platform: process.platform as NodeJS.Platform,
+	isDesktop: true as const,
+	version: process.env.YINGCE_BUILD_VERSION ?? "0.0.0-dev",
+
+	window: {
+		minimize: () => ipcRenderer.invoke("desktop:window-minimize"),
+		toggleMaximize: () => ipcRenderer.invoke("desktop:window-toggle-maximize"),
+		close: () => ipcRenderer.invoke("desktop:window-close"),
+		isMaximized: () => ipcRenderer.invoke("desktop:window-is-maximized") as Promise<boolean>,
+		/** 最大化状态变化（含双击标题栏、系统快捷键，无法只靠点击感知）。 */
+		onMaximizeChange: (handler: (maximized: boolean) => void) =>
+			on("desktop:window-maximize-changed", value => handler(Boolean(value))),
+	},
+
+	auth: {
+		status: () => ipcRenderer.invoke("desktop:auth-status") as Promise<string>,
+		login: () => ipcRenderer.invoke("desktop:auth-login") as Promise<boolean>,
+		cancelLogin: () => ipcRenderer.invoke("desktop:auth-cancel") as Promise<void>,
+		logout: () => ipcRenderer.invoke("desktop:auth-logout") as Promise<void>,
+		hasSession: () => ipcRenderer.invoke("desktop:auth-has-session") as Promise<boolean>,
+		/** 会话变化（登录成功 / 登出），渲染层据此重载数据而不是整页刷新。 */
+		onChanged: (handler: () => void) => on("desktop:auth-changed", () => handler()),
+		onStatus: (handler: (status: string) => void) =>
+			on("desktop:auth-status", status => handler(String(status))),
+	},
+
+	paths: {
+		/** 打开下载根目录。 */
+		openDownloadDir: () => ipcRenderer.invoke("desktop:open-download-dir") as Promise<boolean>,
+		/** 在文件管理器中定位某个已下载文件。 */
+		revealFile: (path: string) => ipcRenderer.invoke("desktop:reveal-file", path) as Promise<boolean>,
+		/** 选择本地素材目录（M3 本地素材库使用）。 */
+		pickDirectory: () => ipcRenderer.invoke("desktop:pick-directory") as Promise<string | null>,
+		downloadRoot: () => ipcRenderer.invoke("desktop:download-root") as Promise<string>,
+	},
+
+	downloads: {
+		onState: (
+			handler: (state: {
+				fileName: string;
+				receivedBytes: number;
+				totalBytes: number;
+				state: string;
+				savePath: string;
+			}) => void,
+		) => on("desktop:download-state", value => handler(value as never)),
+	},
+
+	updater: {
+		check: () => ipcRenderer.invoke("desktop:update-check") as Promise<void>,
+		state: () => ipcRenderer.invoke("desktop:update-state") as Promise<{
+			status: string;
+			version?: string;
+			percent?: number;
+		}>,
+		onState: (handler: (state: { status: string; version?: string; percent?: number }) => void) =>
+			on("desktop:update-state-changed", value => handler(value as never)),
+		/** 渲染层捕获 HTTP 426 时上报，进入强制升级流程。 */
+		requireUpgrade: () => ipcRenderer.invoke("desktop:update-require") as Promise<void>,
+	},
+
+	clipboard: {
+		/** 读取系统剪贴板中的图片（PNG），无图片时返回 null。 */
+		readImage: () => ipcRenderer.invoke("desktop:clipboard-read-image") as Promise<Uint8Array | null>,
+	},
+
+	system: {
+		openExternal: (url: string) => ipcRenderer.invoke("desktop:open-external", url) as Promise<boolean>,
+	},
+};
+
+export type DesktopApi = typeof api;
+
+contextBridge.exposeInMainWorld("yingceDesktop", api);

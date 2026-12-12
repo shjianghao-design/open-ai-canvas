@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  macOS 预留：当前不构建 macOS 包。后期接入时启用 electron-builder 的 mac 段，
+  并确保 hardenedRuntime=true 且与本文件同时提供，否则公证（notarytool）不通过。
+
+  entitlements 取舍说明：
+    - allow-jit / unsigned-executable-memory：V8 需要，缺失会导致渲染进程崩溃。
+    - network.client：登录、API、CDN。
+    - files.user-selected.read-write：M3 本地素材库需要读取用户选择目录。
+    - device.audio-input：M3 语音输入。
+  刻意不申请 camera（桌面端无拍摄场景），减少审核阻力。
+-->
+<plist version="1.0">
+<dict>
+	<key>com.apple.security.cs.allow-jit</key>
+	<true/>
+	<key>com.apple.security.cs.allow-unsigned-executable-memory</key>
+	<true/>
+	<key>com.apple.security.cs.allow-dyld-environment-variables</key>
+	<true/>
+	<key>com.apple.security.network.client</key>
+	<true/>
+	<key>com.apple.security.files.user-selected.read-write</key>
+	<true/>
+	<key>com.apple.security.device.audio-input</key>
+	<true/>
+</dict>
+</plist>

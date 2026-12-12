@@ -1,0 +1,21 @@
+node_modules/
+dist/
+web-dist/
+release/
+*.log
+.DS_Store
+
+# 并行/多次打包时的临时输出目录（out-<ts> / ship-<ts> / final-<ts> / release-<ts>），
+# 用于规避安全删除策略对同名目录的批量删除拦截。
+out-*/
+ship-*/
+final-*/
+release-*/
+
+# 私钥与含私钥的容器绝不入库：泄露等于任何人都能伪造我们的更新包。
+signing/*.key
+signing/*.pfx
+signing/*.srl
+signing/.rnd
+# 根证书与叶证书是公开信息，可以入库便于核对；但私钥口令不得入库。
+

@@ -1,0 +1,9 @@
+{
+  "subject": "C=CN, ST=Shanghai, L=Shanghai, O=Yingce, OU=Desktop Client, CN=Yingce Code Signing",
+  "expiresAt": "2029-12-11T15:53:21.000Z",
+  "daysLeft": 1094,
+  "hasCodeSigningEku": true,
+  "pfx": "yingce-codesign.pfx",
+  "caCert": "yingce-ca.cer",
+  "generatedAt": "2026-12-12T15:53:21.612Z"
+}

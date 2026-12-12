@@ -1,0 +1,35 @@
+# OpenSSL 配置：代码签名证书链
+#
+# 为什么用自建 CA 而不是直接自签叶证书：
+# 直接自签的叶证书无法被「安装根证书」的方式批量信任，每台机器都要单独处理。
+# 走两级结构后，客户端只需导入一次根证书（install-ca.ps1），
+# 之后所有由该 CA 签发的版本（含未来续签）自动被信任。
+
+[ req ]
+default_bits       = 4096
+distinguished_name = dn
+string_mask        = utf8only
+prompt             = no
+
+[ dn ]
+# 这些字段会显示在 exe 属性「数字签名」页与 UAC 弹窗上，必须写真实主体。
+C  = CN
+ST = Shanghai
+L  = Shanghai
+O  = Yingce
+OU = Desktop Client
+CN = Yingce Code Signing
+
+[ v3_ca ]
+basicConstraints       = critical, CA:TRUE, pathlen:0
+keyUsage               = critical, keyCertSign, cRLSign, digitalSignature
+subjectKeyIdentifier   = hash
+
+[ codesign ]
+basicConstraints       = critical, CA:FALSE
+# digitalSignature 是代码签名的必要条件；不可加 keyEncipherment。
+keyUsage               = critical, digitalSignature
+# 1.3.6.1.5.5.7.3.3 = Code Signing。缺这一项 signtool 会拒签。
+extendedKeyUsage       = critical, codeSigning
+subjectKeyIdentifier   = hash
+authorityKeyIdentifier = keyid, issuer
