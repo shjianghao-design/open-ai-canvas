@@ -1,6 +1,6 @@
 import { Popover } from "antd";
 import { Switch } from "@/components/ui/base/switch";
-import { CircleUserRound, Moon, Sun } from "lucide-react";
+import { CircleUserRound, MonitorDown, Moon, Sun } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -10,9 +10,13 @@ import { WorkspaceAccountCard } from "./workspace-account-card";
 import { UserAvatar } from "./user-avatar";
 import { UserGroupAvatarRing } from "./user-group-badge";
 import { openWorkspaceWallet } from "@/lib/workspace-wallet";
+import { isDesktop } from "@/lib/desktop-bridge";
 import { useThemeStore } from "@/stores/use-theme-store";
 import { useUserStore } from "@/stores/use-user-store";
 import { openSpaceDirectory } from "./team-space-directory";
+
+const menuItemClass =
+    "flex h-8 w-full items-center gap-2 rounded px-2 text-[var(--fs-label)] text-foreground/58 hover:bg-surface-hover hover:text-foreground [&_svg]:size-3.5";
 
 /** 顶部与侧栏复用同一账户卡片；顶部额外保留版本和主题偏好。 */
 export function WorkspaceAccountMenu({ showSpaceCredits = false }: { showSpaceCredits?: boolean }) {
@@ -61,6 +65,18 @@ export function WorkspaceAccountMenu({ showSpaceCredits = false }: { showSpaceCr
                                 showVersion
                                 versionClassName="ml-auto text-[var(--fs-micro)] tabular-nums text-foreground/32"
                             />
+                            {/*
+                              桌面客户端下载入口。桌面端内不再显示：用户已经在用客户端，
+                              再让他去下载客户端毫无意义，只会造成困惑。
+                              用 <a> 而非路由跳转：下载页由 nginx 静态直出，不在 SPA 路由表内，
+                              走 pushState 会命中 NotFound。
+                            */}
+                            {!isDesktop() ? (
+                                <a className={menuItemClass} href="/download" target="_blank" rel="noopener">
+                                    <MonitorDown aria-hidden />
+                                    <span>下载 Windows 客户端</span>
+                                </a>
+                            ) : null}
                         </div>
 
                         <div className="workspace-topbar-account-theme">

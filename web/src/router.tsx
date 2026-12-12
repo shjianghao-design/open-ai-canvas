@@ -257,6 +257,14 @@ const routes: RouteObject[] = [
             },
             { path: "/settings", element: <RequireAuth>{deferred(<SettingsPage />)}</RequireAuth> },
             { path: "/referral", element: <RequireAuth>{deferred(<ReferralPage />)}</RequireAuth> },
+            /*
+             * 桌面客户端下载页由 nginx 静态直出（/download），不在这张路由表里。
+             * 但没有这条规则时，从站内点进去虽然能打开，按刷新或后退却会被
+             * createBrowserRouter 接走并落到 NotFound —— 表现是「下载页时好时坏」。
+             * 这里必须整页跳转（redirectDocument），不能用客户端 pushState：
+             * 否则地址变了但内容仍是 React 的 404。
+             */
+            { path: "/download", loader: () => redirectDocument("/download/") },
             {
                 path: "/projects",
                 element: (
