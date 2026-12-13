@@ -40,3 +40,67 @@
     position: relative;
     z-index: 2147483000;
 }
+
+/* --- 标题栏配色 -----------------------------------------------------------
+   标题栏必须跟随主题：早期版本把底色硬编码成 #0f0f11，浅色页面下就成了
+   顶部一条纯黑横条，而三个窗口按钮又画在黑色底上，用户反馈「最小化最大化
+   看不见」。改为全部走主题 token，浅色/深色各自成立，且日后换皮肤自动跟随。
+
+   注意不能直接用 Tailwind 的 `text-[var(--foreground)]/70`：透明度修饰符
+   对任意值颜色不可靠（会退化成不透明或不生效），所以对比度分层写在 CSS 里。 */
+
+.desktop-titlebar {
+    background: var(--background);
+    border-bottom: 1px solid var(--border);
+    color: var(--foreground);
+}
+
+/* 导航按钮：默认二级文字强度，悬停升到主文字色。size-8 + 16px 图标，
+   比首版（size-7 / 14px / 55% 白）明显更好点、更好看。 */
+.desktop-titlebar-nav {
+    color: color-mix(in srgb, var(--foreground) 72%, transparent);
+}
+
+.desktop-titlebar-nav:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--foreground) 10%, transparent);
+    color: var(--foreground);
+}
+
+.desktop-titlebar-nav:disabled {
+    /* 0.26 在浅色页面上几乎融进背景，实测对比度不足 2:1，看不出这里有按钮。
+       提到 0.42 既保留「不可用」的视觉区分，又能让用户看见控件存在。 */
+    color: color-mix(in srgb, var(--foreground) 42%, transparent);
+}
+
+.desktop-titlebar-nav svg {
+    width: 16px;
+    height: 16px;
+}
+
+/* 窗口按钮（最小化 / 最大化 / 关闭）：图标对比度比导航再高一档，
+   因为这三个是「用户找不到就没法关窗口」的兜底控件。 */
+.desktop-titlebar-window-btn {
+    color: color-mix(in srgb, var(--foreground) 82%, transparent);
+}
+
+.desktop-titlebar-window-btn:hover {
+    background: color-mix(in srgb, var(--foreground) 12%, transparent);
+    color: var(--foreground);
+}
+
+/* 窗口按钮图标放大到 12px：10px 在 100% 缩放下横线只有 1px 视觉宽度，
+   浅色背景上极易被看成「没有按钮」，这是用户截图里的直接现象。 */
+.desktop-titlebar-window-btn svg {
+    width: 12px;
+    height: 12px;
+}
+
+/* 关闭按钮沿用 Windows 原生语义色，浅色主题下同样成立。 */
+.desktop-titlebar-window-btn.is-danger:hover {
+    background: #e81123;
+    color: #ffffff;
+}
+
+.desktop-titlebar-brand {
+    color: color-mix(in srgb, var(--foreground) 52%, transparent);
+}

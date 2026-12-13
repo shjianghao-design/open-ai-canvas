@@ -27,6 +27,7 @@ import { resetGenerationTaskMetadata } from "@/lib/canvas/canvas-task-state";
 import { saveCanvasDrawing, type CanvasDrawingRenderDraft } from "@/lib/canvas/canvas-drawing-storage";
 import { hasRemoteUserDataSyncSession, loadCanvasProjectForEditing, saveRemoteUserDataNow, scheduleRemoteUserDataSync } from "@/services/user-data-sync";
 import { listRemoteCanvasProjectsPage, type CanvasLibrarySummary } from "@/services/api/user-data";
+import { ApiError } from "@/services/api/request";
 import { useUserStore } from "@/stores/use-user-store";
 import { listProjects } from "@/services/api/projects";
 import { loadCanvasProjectPage } from "@/lib/workspace-route-modules";
@@ -38,6 +39,25 @@ import { useAppearanceStore } from "@/stores/use-appearance-store";
 import { trackSiteTrafficAction } from "@/services/site-traffic";
 
 const CanvasDeleteProjectsDialog = lazy(() => import("@/components/canvas/canvas-delete-projects-dialog").then((module) => ({ default: module.CanvasDeleteProjectsDialog })));
+
+/**
+ * 判定是否为「登录态失效」类错误（HTTP 401 / reason=unauthorized）。
+ *
+ * 单独判定的理由：这类失败与网络抖动、服务端 5xx 的处理方式完全不同 ——
+ * 重试没有任何意义，必须把用户导回登录。如果混在「读取失败 + 重试」里，
+ * 用户会反复点重试、反复失败，这也是历史工单里「画布列表读取失败」的真实成因。
+ */
+function isSessionExpiredError(error: unknown) {
+    if (!(error instanceof ApiError)) return false;
+    return error.status === 401 || error.reason === "unauthorized";
+}
+
+/** 会话失效时把用户送回登录流程（与全局 401 处理保持同一出口）。 */
+function openSessionExpiredLogin() {
+    void import("@/stores/use-auth-dialog-store").then(({ useAuthDialogStore }) => {
+        useAuthDialogStore.getState().openDialog("login", window.location.pathname + window.location.search);
+    });
+}
 
 export default function CanvasPage() {
     const { message } = App.useApp();
@@ -288,7 +308,13 @@ export default function CanvasPage() {
                 ) : null}
 
                 {userId && libraryQuery.isError && !hasRenderableProjects ? (
-                    <WorkspaceErrorState compact title="画布列表读取失败" description={libraryQuery.error instanceof Error ? libraryQuery.error.message : "请检查网络后重试。"} actionLabel="重试" onRetry={() => void libraryQuery.refetch()} />
+                    // 会话失效不能渲染成「读取失败」：根因不是网络，点重试也不会好，
+                    // 只会让用户反复失败。此时统一 401 处理已拉起登录，这里只留一句引导。
+                    isSessionExpiredError(libraryQuery.error) ? (
+                        <WorkspaceErrorState compact title="登录状态已失效" description="请重新登录后查看画布列表。" actionLabel="重新登录" onRetry={() => openSessionExpiredLogin()} />
+                    ) : (
+                        <WorkspaceErrorState compact title="画布列表读取失败" description={libraryQuery.error instanceof Error ? libraryQuery.error.message : "请检查网络后重试。"} actionLabel="重试" onRetry={() => void libraryQuery.refetch()} />
+                    )
                 ) : !hydrated || (userId && libraryQuery.isPending && !hasRenderableProjects) ? (
                     <WorkspaceLoadingState label="正在恢复画布" detail="读取本地缓存与账号同步状态" />
                 ) : visibleProjects.length ? (

@@ -101,7 +101,7 @@ export function initializeClientDiagnostics() {
             const config = error.config;
             const meta = config ? requestMeta.get(config) : undefined;
             const response = error.response;
-            const body = response?.data && typeof response.data === "object" ? (response.data as { code?: number; msg?: string }) : undefined;
+            const body = response?.data && typeof response.data === "object" ? (response.data as { code?: number; msg?: string; reason?: string }) : undefined;
             const route = normalizeRoute(config?.url);
             recordDiagnosticEvent({
                 level: "error",
@@ -120,6 +120,13 @@ export function initializeClientDiagnostics() {
             if (response?.status === 426) {
                 handleDesktopUpgradeRequired(response.headers);
             }
+            // 登录态失效：401 必须在这里统一兜底，否则会变成页面上的业务错误。
+            // 典型表现（真实工单）：会话过期后打开画布列表，页面显示
+            // 「画布列表读取失败」+ 后端原文「请先登录」，用户完全不知道该做什么，
+            // 点「重试」也只会再失败一次。正确做法是回到登录流程。
+            if (response?.status === 401) {
+                handleUnauthorized(body?.reason, route);
+            }
             return Promise.reject(error);
         },
     );
@@ -127,6 +134,65 @@ export function initializeClientDiagnostics() {
 
 /** 防止一屏并发请求各自触发一次升级检查。 */
 let upgradePrompted = false;
+
+/** 防止并发 401（一个页面通常同时发十几个请求）反复打开登录弹窗。 */
+let unauthorizedHandling = false;
+
+/**
+ * 登录态失效（401）的统一处理。
+ *
+ * 为什么必须集中处理：页面各自 catch 只会把后端的「请先登录」原样渲染成
+ * 业务错误（历史上表现为画布页「画布列表读取失败」，用户点重试仍然失败，
+ * 因为根因是会话没了而不是网络）。这里统一做三件事：
+ *   1. 清掉本地会话缓存与用户态，避免继续用失效身份发请求；
+ *   2. 清空查询缓存，防止旧账号数据残留在内存里被渲染；
+ *   3. 拉起登录流程，让用户有明确可执行的下一步。
+ *
+ * 三种情况要跳过，否则会打断正常流程：
+ *   - 认证接口自身（登录密码错误也会是 401，不能再弹一次登录框）；
+ *   - 已经在登录页/登录弹窗打开时，避免无限重入；
+ *   - 本来就是匿名访客访问公开接口（后端约定这些接口返回 200 + user:null，
+ *     真出 401 说明接口需登录，此时拉登录框仍是正确行为，故不排除）。
+ */
+function handleUnauthorized(reason?: string, route?: string) {
+    if (unauthorizedHandling) return;
+    if (typeof window === "undefined") return;
+    // 认证接口自身失败（账号密码错误、验证码错误等）交给表单就地提示。
+    if (route && route.includes("/auth/")) return;
+    if (window.location.pathname.startsWith("/login")) return;
+
+    unauthorizedHandling = true;
+    recordDiagnosticEvent({
+        level: "warning",
+        category: "runtime",
+        code: "auth.session_expired",
+        message: reason === "unauthorized" ? "登录状态已失效，请重新登录" : "登录状态已失效，请重新登录",
+    });
+
+    void (async () => {
+        try {
+            const [{ invalidateAuthSessionCache }, { applyUserSession }, { useAuthDialogStore }, { appQueryClient }] = await Promise.all([
+                import("@/services/api/auth"),
+                import("@/lib/user-session"),
+                import("@/stores/use-auth-dialog-store"),
+                import("@/lib/query-client"),
+            ]);
+            invalidateAuthSessionCache();
+            appQueryClient.clear();
+            // 只清本地身份：服务端会话已经失效，再调 /auth/logout 只会再拿一个 401。
+            await applyUserSession({ user: null });
+            useAuthDialogStore.getState().openDialog("login", window.location.pathname + window.location.search);
+        } catch {
+            // 兜底：清态失败也不能把用户卡死在错误页，至少给一次硬刷新入口。
+            recordDiagnosticEvent({ level: "error", category: "runtime", code: "auth.session_reset_failed", message: "清理失效登录态失败" });
+        } finally {
+            // 留出窗口，避免同一批并发请求在清理完成前重复进入。
+            window.setTimeout(() => {
+                unauthorizedHandling = false;
+            }, 1500);
+        }
+    })();
+}
 
 /**
  * 处理桌面端版本过低（426）。

@@ -93,7 +93,7 @@ export function DesktopTitleBar() {
 
 	return (
 		<div
-			className="desktop-titlebar flex shrink-0 items-center justify-between border-b border-white/5 bg-[#0f0f11] select-none"
+			className="desktop-titlebar flex shrink-0 items-center justify-between select-none"
 			style={{
 				height: TITLEBAR_HEIGHT,
 				// @ts-expect-error CSS 自定义属性不在 React 类型里
@@ -115,7 +115,7 @@ export function DesktopTitleBar() {
 					<Home />
 				</NavButton>
 				{brandName ? (
-					<span className="ml-1.5 truncate text-xs font-medium text-white/50">{brandName}</span>
+					<span className="desktop-titlebar-brand ml-1.5 truncate text-xs font-medium">{brandName}</span>
 				) : null}
 			</div>
 
@@ -123,8 +123,8 @@ export function DesktopTitleBar() {
 			{!isMac && (
 				<div className="flex h-full" style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}>
 					<WindowButton label="最小化" onClick={() => void api?.window.minimize()}>
-						<svg width="10" height="10" viewBox="0 0 10 10" aria-hidden>
-							<rect x="0" y="4.5" width="10" height="1" fill="currentColor" />
+						<svg width="12" height="12" viewBox="0 0 10 10" aria-hidden>
+							<rect x="0.5" y="4.5" width="9" height="1" fill="currentColor" />
 						</svg>
 					</WindowButton>
 					<WindowButton
@@ -132,19 +132,19 @@ export function DesktopTitleBar() {
 						onClick={() => void api?.window.toggleMaximize()}
 					>
 						{maximized ? (
-							<svg width="10" height="10" viewBox="0 0 10 10" aria-hidden>
-								<rect x="0.5" y="2.5" width="7" height="7" fill="none" stroke="currentColor" />
-								<path d="M2.5 2.5V0.5H9.5V7.5H7.5" fill="none" stroke="currentColor" />
+							<svg width="12" height="12" viewBox="0 0 10 10" aria-hidden>
+								<rect x="0.5" y="2.5" width="7" height="7" fill="none" stroke="currentColor" strokeWidth="1.1" />
+								<path d="M2.5 2.5V0.5H9.5V7.5H7.5" fill="none" stroke="currentColor" strokeWidth="1.1" />
 							</svg>
 						) : (
-							<svg width="10" height="10" viewBox="0 0 10 10" aria-hidden>
-								<rect x="0.5" y="0.5" width="9" height="9" fill="none" stroke="currentColor" />
+							<svg width="12" height="12" viewBox="0 0 10 10" aria-hidden>
+								<rect x="0.5" y="0.5" width="9" height="9" fill="none" stroke="currentColor" strokeWidth="1.1" />
 							</svg>
 						)}
 					</WindowButton>
 					<WindowButton label="关闭" danger onClick={() => void api?.window.close()}>
-						<svg width="10" height="10" viewBox="0 0 10 10" aria-hidden>
-							<path d="M0.5 0.5L9.5 9.5M9.5 0.5L0.5 9.5" stroke="currentColor" />
+						<svg width="12" height="12" viewBox="0 0 10 10" aria-hidden>
+							<path d="M0.8 0.8L9.2 9.2M9.2 0.8L0.8 9.2" stroke="currentColor" strokeWidth="1.1" />
 						</svg>
 					</WindowButton>
 				</div>
@@ -171,7 +171,7 @@ function NavButton({
 			title={label}
 			onClick={onClick}
 			disabled={disabled}
-			className="desktop-titlebar-nav grid size-7 place-items-center rounded-md text-white/70 transition-colors hover:bg-white/10 hover:text-white disabled:pointer-events-none disabled:text-white/25 [&_svg]:size-3.5"
+			className="desktop-titlebar-nav grid size-8 place-items-center rounded-md transition-colors disabled:pointer-events-none"
 		>
 			{children}
 		</button>
@@ -195,8 +195,8 @@ function WindowButton({
 			aria-label={label}
 			title={label}
 			onClick={onClick}
-			className={`flex h-full w-11 items-center justify-center text-white/70 transition-colors ${
-				danger ? "hover:bg-[#e81123] hover:text-white" : "hover:bg-white/10 hover:text-white"
+			className={`desktop-titlebar-window-btn flex h-full w-11 items-center justify-center transition-colors${
+				danger ? " is-danger" : ""
 			}`}
 		>
 			{children}
