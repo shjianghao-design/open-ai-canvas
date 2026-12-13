@@ -3317,6 +3317,9 @@ function CanvasViewportPage() {
                                                             isConnecting={Boolean(connectingParams || batchConnectionPreview)}
                                                             projectId={projectId}
                                                             viewportScale={viewport.k}
+                                                            viewport={viewport}
+                                                            viewportSize={size}
+                                                            containerRef={containerRef}
                                                             connectionLayerBounds={connectionLayerBounds}
                                                             displayConnections={visibleDisplayConnections}
                                                             selectedConnectionId={selectedConnectionId}
@@ -3338,6 +3341,7 @@ function CanvasViewportPage() {
                                                             frameDropTargetId={frameDropTargetId}
                                                             relatedNodeIds={relatedHighlight.nodeIds}
                                                             activeNodeId={activeNodeId}
+                                                            hoveredNodeId={hoveredNodeId}
                                                             selectionBox={selectionBox}
                                                             batchChildCountById={batchChildCountById}
                                                             collapsingBatchIds={collapsingBatchIds}

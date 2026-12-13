@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef } from "react";
 import { buildNodeGenerationInputs, type NodeGenerationInput } from "@/components/canvas/canvas-node-generation";
 import { isFrameNode } from "@/lib/canvas/canvas-frame";
 import { sameNodeSemanticData } from "@/lib/canvas/canvas-project-domain";
-import { canvasNodeRenderBudget, canvasNodeRenderPadding, CANVAS_MAX_RENDERED_CONNECTIONS } from "@/lib/canvas/canvas-render-budget";
+import { canvasNodeCostOf, canvasNodeRenderBudget, canvasNodeRenderPadding, CANVAS_MAX_RENDERED_CONNECTIONS } from "@/lib/canvas/canvas-render-budget";
 import { buildCanvasNodeMentionReferenceMap, buildCanvasResourceReferences, buildToolMentionReference, parseToolMentionTokens, type CanvasResourceReference } from "@/lib/canvas/canvas-resource-references";
 import { reuseCanvasReferenceListMap, reuseCanvasReferenceMap } from "@/lib/canvas/canvas-reference-stability";
 import { buildSkillMentionReferences } from "@/lib/canvas/canvas-skill-mentions";
@@ -311,6 +311,13 @@ export function useCanvasRenderModel({
         const mountedEdges = new Set(displayConnections.map(({ connection }) => connection.id));
         const coveredIds = new Set(renderHiddenNodeIds);
         for (const [id, lod] of nodeRenderLODById) if (lod !== "shell") coveredIds.add(id);
+        // 已挂载节点占用的成本份额。手势补挂时只有剩余份额可用，
+        // 用已在屏内的重节点（脚本 8 / 视频 4）抵扣后，避免屏外预加载把总额度撑爆。
+        let mountedNodeCost = 0;
+        for (const id of nodeRenderLODById.keys()) {
+            const node = nodeById.get(id);
+            if (node) mountedNodeCost += canvasNodeCostOf(node);
+        }
         return (view: CanvasSpatialBounds, bounds: CanvasSpatialBounds, scale: number) => {
             const previewNodes = selectCanvasVisibleNodes({
                 index: nodeSpatialIndex,
@@ -321,7 +328,8 @@ export function useCanvasRenderModel({
                 hiddenIds: coveredIds,
                 retainedIds: forcedRenderNodeIds,
                 forcedIds: forcedRenderNodeIds,
-                budget: Math.max(0, canvasNodeRenderBudget(scale) - nodeRenderLODById.size),
+                // 已挂载节点按成本扣减，不能用 size（个数）：一个脚本节点占 8 份额度。
+                budget: Math.max(0, canvasNodeRenderBudget(scale) - mountedNodeCost),
             });
             const extraConnections = connectionSpatialIndex.index.query(bounds, CANVAS_MAX_RENDERED_CONNECTIONS).flatMap(({ connection, fromId, toId }) => {
                 if (mountedEdges.has(connection.id)) return [];

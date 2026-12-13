@@ -5,6 +5,7 @@ import { CANVAS_CONNECTION_STROKE_WIDTH, canvasThemes } from "@/lib/canvas-theme
 import { useActiveTheme } from "@/stores/canvas/use-canvas-theme-store";
 
 import { canvasConnectionPath, CanvasConnectionBeam, ConnectionPath } from "@/components/canvas/canvas-connections";
+import { CanvasBackdropLayer, canBeHandledByBackdrop } from "@/components/canvas/canvas-backdrop-layer";
 import { CanvasFrameNode } from "@/components/canvas/canvas-frame-node";
 import { CanvasNode } from "@/components/canvas/canvas-node";
 import type { CanvasReferencePickState } from "@/components/canvas/canvas-reference-picker";
@@ -19,7 +20,7 @@ import { isFrameNode } from "@/lib/canvas/canvas-frame";
 import type { CanvasNodeRenderLOD } from "@/lib/canvas/canvas-node-lod";
 import type { CanvasSpatialBounds } from "@/lib/canvas/canvas-spatial-index";
 import { useCanvasProgressiveNodeMount } from "./use-canvas-progressive-node-mount";
-import type { CanvasDisplayConnection, CanvasFolderStyle, CanvasFolderTheme, CanvasNodeData, Position, SelectionBox } from "@/types/canvas";
+import type { CanvasDisplayConnection, CanvasFolderStyle, CanvasFolderTheme, CanvasNodeData, Position, SelectionBox, ViewportTransform } from "@/types/canvas";
 
 type DragPreview = { x: number; y: number; nodeIds: Set<string> } | null;
 type NodeBounds = { left: number; top: number; width: number; height: number; count: number } | null;
@@ -27,6 +28,11 @@ type NodeBounds = { left: number; top: number; width: number; height: number; co
 type CanvasProjectWorldLayersProps = {
     projectId: string;
     viewportScale: number;
+    /** 当前视口变换与可见尺寸。底衬层需要它们把世界坐标换算到屏幕坐标。 */
+    viewport: ViewportTransform;
+    viewportSize: { width: number; height: number };
+    /** 画布容器：底衬层据此订阅逐帧视口预览事件。 */
+    containerRef: RefObject<HTMLDivElement | null>;
     connectionLayerBounds: { left: number; top: number; width: number; height: number };
     displayConnections: CanvasDisplayConnection[];
     selectedConnectionId: string | null;
@@ -68,6 +74,8 @@ type CanvasProjectWorldLayersProps = {
     isNodeDragging: boolean;
     selectionBoundsElementRef: RefObject<HTMLDivElement | null>;
     renderCanvasNodeContent: (node: CanvasNodeData) => ReactNode;
+    /** 当前悬停节点；悬停节点必须留在 DOM 里，否则无法触发 tooltip 与 hover 态。 */
+    hoveredNodeId: string | null;
     onConnectionSelect: (connectionId: string) => void;
     onConnectionContextMenu: (event: ReactMouseEvent<SVGPathElement>, connectionId: string) => void;
     onNodeMouseDown: (event: ReactMouseEvent, nodeId: string) => void;
@@ -99,6 +107,7 @@ const EMPTY_CANVAS_NODES: CanvasNodeData[] = [];
 
 export const CanvasProjectWorldLayers = memo(function CanvasProjectWorldLayers(props: CanvasProjectWorldLayersProps) {
     const { viewportScale } = props;
+    const theme = canvasThemes[useActiveTheme()];
     const [activeMediaNodeId, setActiveMediaNodeId] = useState<string | null>(null);
     useEffect(() => {
         if (activeMediaNodeId && !props.nodeById.has(activeMediaNodeId)) setActiveMediaNodeId(null);
@@ -147,8 +156,49 @@ export const CanvasProjectWorldLayers = memo(function CanvasProjectWorldLayers(p
         if (localChildren.length) return localChildren;
         return EMPTY_CANVAS_NODES;
     };
+    /**
+     * 必须留在 DOM 里完整渲染的节点：交互态（选中/悬停/关联/拖拽/手势）。
+     * 注意**不能**把 immediateRenderNodeIds（屏内节点）放进来 ——
+     * raster LOD 的意义正是让屏内小节点保留透明外壳（命中测试仍在）但不渲染内容。
+     * 一旦把屏内节点排除在接管之外，底衬层就永远画不到东西。
+     * 选中/悬停会自动把节点从这个集合里移出，于是它立刻恢复完整渲染。
+     */
+    const backdropKeepDomIds = useMemo(() => {
+        const keep = new Set<string>();
+        for (const id of props.selectedNodeIds) keep.add(id);
+        for (const id of props.relatedNodeIds) keep.add(id);
+        if (props.activeNodeId) keep.add(props.activeNodeId);
+        if (props.hoveredNodeId) keep.add(props.hoveredNodeId);
+        if (props.connectionTargetNodeId) keep.add(props.connectionTargetNodeId);
+        if (props.batchConnectionPreview?.targetNodeId) keep.add(props.batchConnectionPreview.targetNodeId);
+        for (const node of props.gestureNodes) keep.add(node.id);
+        if (props.dragPreview) for (const id of props.dragPreview.nodeIds) keep.add(id);
+        return keep;
+    }, [props.selectedNodeIds, props.relatedNodeIds, props.activeNodeId, props.hoveredNodeId, props.connectionTargetNodeId, props.batchConnectionPreview, props.gestureNodes, props.dragPreview]);
+    /** 被位图接管的节点：渲染成 raster（透明外壳，内容由底衬层画）。 */
+    const rasterNodeIds = useMemo(() => {
+        const ids = new Set<string>();
+        for (const node of visibleNodes) {
+            if (!isFrameNode(node) && canBeHandledByBackdrop(node, viewportScale, backdropKeepDomIds)) ids.add(node.id);
+        }
+        return ids;
+    }, [visibleNodes, viewportScale, backdropKeepDomIds]);
     return (
         <>
+            {/*
+              位图底衬层：位于所有 DOM 节点之下，负责绘制被 raster 化的节点。
+              它不接管任何交互（pointer-events: none），对应节点保留一层透明外壳 DOM，
+              所以选中、拖拽、编辑、框选的行为与之前完全一致。
+              挂在世界层内部，因此按世界坐标绘制，手势期随父链 transform 一起移动、不需要重绘。
+            */}
+            <CanvasBackdropLayer
+                nodes={visibleNodes}
+                viewport={props.viewport}
+                size={props.viewportSize}
+                surfaceColor={theme.node.fill}
+                borderColor={theme.node.stroke}
+                keepDomIds={backdropKeepDomIds}
+            />
             <svg
                 className="absolute overflow-visible"
                 viewBox={`${props.connectionLayerBounds.left} ${props.connectionLayerBounds.top} ${props.connectionLayerBounds.width} ${props.connectionLayerBounds.height}`}
@@ -198,7 +248,7 @@ export const CanvasProjectWorldLayers = memo(function CanvasProjectWorldLayers(p
                     <CanvasNode
                         key={node.id}
                         data={node}
-                        renderLOD={gestureIds.has(node.id) ? "preview" : props.nodeRenderLODById.get(node.id) || "full"}
+                        renderLOD={gestureIds.has(node.id) ? "preview" : rasterNodeIds.has(node.id) ? "raster" : props.nodeRenderLODById.get(node.id) || "full"}
                         dragOffset={props.dragPreview?.nodeIds.has(node.id) ? props.dragPreview : undefined}
                         scale={viewportScale}
                         isSelected={props.selectedNodeIds.has(node.id)}

@@ -1,9 +1,20 @@
+import { canvasNodeCostOf } from "@/lib/canvas/canvas-render-budget";
 import { canvasNodeBounds, type CanvasSpatialBounds, type CanvasSpatialIndex } from "@/lib/canvas/canvas-spatial-index";
 import type { CanvasNodeData } from "@/types/canvas";
 
 export const intersectsCanvasBounds = (a: CanvasSpatialBounds, b: CanvasSpatialBounds) => a.right > b.left && a.left < b.right && a.bottom > b.top && a.top < b.bottom;
 
-/** 预算只能裁减屏外预加载，不能裁掉屏内节点或正在交互的节点。 */
+/**
+ * 按视口挑选要挂载的节点。
+ *
+ * 两条不可违背的语义（改动前请先读）：
+ *   1. 屏内节点与 forced（选中/拖拽中）节点永不裁剪。预算只能裁减屏外预加载。
+ *      否则用户会看到「明明在屏幕里，节点却是空白」——这比掉帧更难接受。
+ *   2. 预算按**成本**累加，不按个数。see canvas-render-budget.ts 的权重说明。
+ *
+ * 屏外节点按 distance 升序填充剩余额度。distance 由 index.query 的返回顺序
+ * 天然近似（均匀网格由近及远），这里不再额外排序以避免每个查询帧多一次 O(n log n)。
+ */
 export function selectCanvasVisibleNodes({
     index, nodeById, view, enter, retain, hiddenIds, retainedIds, forcedIds, budget,
 }: {
@@ -28,5 +39,16 @@ export function selectCanvasVisibleNodes({
         if (forcedIds.has(id) || intersectsCanvasBounds(bounds, view)) visible.push(node);
         else if (retainedIds.has(id) || intersectsCanvasBounds(bounds, enter)) overscan.push(node);
     }
-    return [...visible, ...overscan.slice(0, Math.max(0, budget - visible.length))];
+    // 屏内节点已占用一部分额度；剩余额度按成本填充屏外节点，装不下就停在边界处，
+    // 不做「预算-已用」的个数差（成本为 8 的节点会让该差值失真）。
+    let remaining = budget;
+    for (const node of visible) remaining -= canvasNodeCostOf(node);
+    const selected = [...visible];
+    for (const node of overscan) {
+        const cost = canvasNodeCostOf(node);
+        if (cost > remaining) break;
+        remaining -= cost;
+        selected.push(node);
+    }
+    return selected;
 }

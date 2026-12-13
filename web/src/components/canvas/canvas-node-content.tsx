@@ -86,6 +86,10 @@ export function canvasNodeRendersStatusContent(node: CanvasNodeData, options: { 
 
 export function CanvasNodeContent(props: CanvasNodeContentProps) {
     if (props.node.metadata?.fileUpload) return <CanvasFileUploadContent node={props.node} theme={props.theme} reduceMotion={props.disableMediaEffects} />;
+    // raster：该节点已由位图底衬层绘制，这里只保留命中测试用的透明外壳。
+    // 必须早于下面的「非 full 一律走 ImageNodeContent」判断，否则图片节点仍会解码一遍原图，
+    // 位图底衬层就变成了纯粹的重复绘制。
+    if (props.renderLOD === "raster") return null;
     // Preserve the decoded image across LOD changes; only its surrounding
     // controls and batch previews become lighter in overview mode.
     if (props.node.type === CanvasNodeType.Image && props.renderLOD !== "full" && (props.node.metadata?.content || props.node.metadata?.storageKey)) {

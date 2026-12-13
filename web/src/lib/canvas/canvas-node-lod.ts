@@ -1,4 +1,4 @@
-export type CanvasNodeRenderLOD = "shell" | "preview" | "full";
+export type CanvasNodeRenderLOD = "shell" | "preview" | "raster" | "full";
 
 // Hysteresis prevents mounting/unmounting editors around the overview boundary.
 export function canvasOverviewMode(scale: number, previous: boolean) {
