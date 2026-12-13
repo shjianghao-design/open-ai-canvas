@@ -115,6 +115,13 @@ const api = {
 	system: {
 		openExternal: (url: string) => ipcRenderer.invoke("desktop:open-external", url) as Promise<boolean>,
 	},
+
+	network: {
+		/** 当前线路与最近一次实测延迟（诊断用）。 */
+		route: () => ipcRenderer.invoke("desktop:network-route") as Promise<Record<string, unknown>>,
+		/** 手动触发重新择优。 */
+		reprobe: () => ipcRenderer.invoke("desktop:network-reprobe") as Promise<Record<string, unknown>>,
+	},
 };
 
 export type DesktopApi = typeof api;

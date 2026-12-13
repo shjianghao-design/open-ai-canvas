@@ -20,6 +20,15 @@ export const API_ORIGIN = env("YINGCE_API_ORIGIN") ?? APP_ORIGIN;
 /** 会话 Cookie 名，须与 backend/internal/auth/auth.go 保持一致。 */
 export const SESSION_COOKIE = "open_ai_canvas_session";
 
+/**
+ * 主窗口与登录窗口共用的持久化 partition。
+ *
+ * 抽成常量是因为线路择优模块也要用它读写 cookie jar（跨域线路需要手动搬运会话
+ * Cookie）。若两处各写一份字面量，任何一次改动都可能让择路模块读到另一个空 jar，
+ * 表现为「切到跨境线路后登录态消失」。
+ */
+export const SESSION_PARTITION = "persist:yingce";
+
 /** 开发模式：跳过本地静态服务，直接连 Vite dev server。 */
 export const IS_DEV = process.env.YINGCE_DESKTOP_DEV === "1";
 

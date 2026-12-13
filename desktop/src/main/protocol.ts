@@ -22,6 +22,14 @@ import { extname, join, normalize, resolve, sep } from "node:path";
 import { Readable } from "node:stream";
 
 import { API_ORIGIN, APP_ORIGIN, IS_DEV } from "./config";
+import {
+	absorbCrossBorderCookies,
+	CROSSBORDER_ORIGIN,
+	crossBorderCookieHeader,
+	recordCrossBorderFailure,
+	recordCrossBorderSuccess,
+	shouldRouteCrossBorder,
+} from "./route-selector";
 
 /**
  * 本地静态根目录。
@@ -155,6 +163,62 @@ function fetchNetwork(request: Request): Promise<Response> {
 	return net.fetch(request, { bypassCustomProtocolHandlers: true, headers } as never);
 }
 
+/**
+ * 走跨境线路转发 /api 请求。
+ *
+ * 与 fetchNetwork 的三点差异（每条都是跨主域必须处理的）：
+ *   1. **改写到跨境 origin**，路径与查询串保持不变。
+ *   2. **手动注入会话 Cookie**：浏览器不会把 topapis.cn 的 Cookie 带到 creart.vip，
+ *      不注入则所有鉴权接口一律 401。
+ *   3. **吸收响应的 Set-Cookie**：登录 / 续期下发的会话 Cookie 属于 topapis.cn，
+ *      Chromium 会按域名不匹配丢弃，必须写回原域 jar。
+ *
+ * 请求体必须转发（POST 的 JSON body 丢掉会变成 400），且不能缓冲响应 ——
+ * SSE 实时通道也走这里，读整体会退化成一次性输出。
+ */
+async function fetchCrossBorder(request: Request): Promise<Response> {
+	const target = new URL(request.url);
+	target.protocol = "https:";
+	target.host = new URL(CROSSBORDER_ORIGIN).host;
+
+	const headers = new Headers(request.headers);
+	headers.set("X-Desktop-Client", "1");
+	// 目标已换域，Host 由 net.fetch 按 URL 重算，这里清掉可能残留的旧值。
+	headers.delete("host");
+
+	const cookie = await crossBorderCookieHeader();
+	if (cookie) headers.set("cookie", cookie);
+	else headers.delete("cookie");
+
+	const hasBody = request.method !== "GET" && request.method !== "HEAD";
+	let response: Response;
+	try {
+		response = await net.fetch(target.toString(), {
+			method: request.method,
+			headers,
+			body: hasBody ? request.body : undefined,
+			// 双 half duplex：请求体是流，不声明会让 net.fetch 直接报错。
+			duplex: hasBody ? "half" : undefined,
+			redirect: "manual",
+			bypassCustomProtocolHandlers: true,
+		} as never);
+	} catch (error) {
+		recordCrossBorderFailure();
+		throw error;
+	}
+
+	// 5xx 视为线路故障；4xx 是业务语义，不能算线路坏了。
+	if (response.status >= 500) recordCrossBorderFailure();
+	else recordCrossBorderSuccess();
+
+	// 登录 / 续期会在这里下发会话 Cookie，同步写回大陆域 jar。
+	void absorbCrossBorderCookies(response).catch(() => {
+		/* 搬运失败不影响本次响应 */
+	});
+
+	return response;
+}
+
 async function handleRequest(request: Request): Promise<Response> {
 	const url = new URL(request.url);
 
@@ -164,7 +228,13 @@ async function handleRequest(request: Request): Promise<Response> {
 	}
 
 	// ② 接口与授权：无缓冲透传。
-	if (isPassthrough(url.pathname)) return fetchNetwork(request);
+	//
+	// 择优只作用于 /api 段：/auth、/oauth 是浏览器导航式的第三方回调，
+	// 换域会让 OAuth state 与回跳地址不匹配，必须固定走大陆入口。
+	if (isPassthrough(url.pathname)) {
+		if (shouldRouteCrossBorder(url)) return fetchCrossBorder(request);
+		return fetchNetwork(request);
+	}
 
 	// ③ 开发模式不读本地包，交给 Vite dev server。
 	if (IS_DEV) return net.fetch(request, { bypassCustomProtocolHandlers: true });

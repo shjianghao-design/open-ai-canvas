@@ -31,6 +31,7 @@ import { APP_ORIGIN, APP_VERSION, IS_DEV } from "./config";
 import { defaultDownloadRoot, ensureDownloadDir, installDownloadManager } from "./downloads";
 import { installNavigationGuard } from "./guard";
 import { registerLocalProtocol } from "./protocol";
+import { initRouteSelection, routeSnapshot, selectRoute } from "./route-selector";
 import { checkForUpdates, currentVersion, initUpdater, requireUpgrade } from "./updater";
 import { loadWindowState, saveWindowState, type WindowState } from "./window-state";
 
@@ -358,6 +359,15 @@ function registerIpc(): void {
 		// 统一转 PNG，渲染层可直接构造 Blob 或写入画布节点。
 		return new Uint8Array(image.toPNG());
 	});
+
+	/** 线路诊断：返回当前线路与最近一次实测延迟，供"网络问题"自助排查。 */
+	ipcMain.handle("desktop:network-route", () => routeSnapshot());
+
+	/** 手动重新择优（用户点了"重新测速"，或网络切换后主动重试）。 */
+	ipcMain.handle("desktop:network-reprobe", async () => {
+		const state = await selectRoute("manual-reprobe");
+		return { state, snapshot: routeSnapshot() };
+	});
 }
 
 // ---------------------------------------------------------------------------
@@ -402,6 +412,9 @@ void app.whenReady().then(async () => {
 
 	// 协议处理器必须先注册，否则第一个导航请求会真正走网络。
 	registerLocalProtocol();
+
+	// 线路择优：先按磁盘缓存快速定性，再后台复测（不阻塞窗口创建）。
+	initRouteSelection();
 
 	downloadRoot = defaultDownloadRoot();
 	installDownloadManager(target, state => {

@@ -1,7 +1,7 @@
 {
   "name": "yingce-desktop",
   "productName": "影策",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "private": true,
   "description": "影策 · AI 影视创作工作台 桌面客户端",
   "author": {
@@ -29,6 +29,7 @@
     "dist": "npm run build && electron-builder --win --x64 --config electron-builder.config.cjs && npm run fix:yml",
     "dist:arm64": "npm run build && electron-builder --win --arm64 --config electron-builder.config.cjs && npm run postpackage",
     "verify": "node scripts/verify-package.mjs",
+    "verify:route": "node scripts/verify-route-electron-run.mjs",
     "test:smoke": "node scripts/smoke-run.mjs",
     "test:preload": "node scripts/preload-inject-run.mjs",
     "clean": "node scripts/clean.mjs"

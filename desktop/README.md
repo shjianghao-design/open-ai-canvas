@@ -26,6 +26,49 @@ Windows 桌面版，Electron 同源本地包方案。**只做 Windows，macOS �
   后续 chunk 404」的版本错配。
 - 大体积数据资源（ecommerce-models、lighting-presets 等）不进 asar，走 CDN。
 
+### API 线路择优（大陆 / 跨境自动切换）
+
+服务源站在大陆。用户开了系统代理 / TUN（"梯子"）后访问大陆域名会绕到境外再回来，
+实测首字节 2.6~5.0s；而走 Cloudflare 的跨境入口只要 0.45~0.9s。反过来不开代理时，
+大陆域名 49~96ms，跨境入口要 0.99~1.25s。**没有任何单一固定域名在两种网络下都快。**
+
+`src/main/route-selector.ts` 在启动时并行探测两条线路，按实测首字节择优：
+
+| 场景 | 大陆 `app.topapis.cn` | 跨境 `www.creart.vip` | 结果 |
+|---|---|---|---|
+| 直连 | 49ms | 988ms | 走大陆 |
+| 开代理 | 5051ms | 451ms | 走跨境（**11.2x**） |
+
+**四条不可违反的约束**（每条都对应一次真实故障或一次踩坑）：
+
+1. **只切 `/api`，不切页面 origin**。页面静态资源全在 asar 内，会话 Cookie 的
+   Domain 是 `topapis.cn`。换 origin 会让 `credentials:"include"` 全部 401。
+2. **必须手动注入 Cookie**。请求 `creart.vip` 时浏览器不会带上 `topapis.cn` 的 Cookie，
+   不注入则鉴权接口一律 401。已验证：同一 Cookie 在两侧都识别为同一用户。
+3. **必须吸收响应的 Set-Cookie**。登录 / 续期下发的会话 Cookie 属于 `topapis.cn`，
+   Chromium 会按域名不匹配丢弃，不写回原域 jar 会表现为「请求都成功但一直未登录」。
+4. **`/auth`、`/oauth` 不参与择优**。它们是导航式第三方回调，换域会让 OAuth state
+   与回跳地址不匹配。
+
+环境变量：
+
+| 变量 | 默认 | 说明 |
+|---|---|---|
+| `YINGCE_ROUTE_MODE` | `auto` | `off` / `shadow`（只测不切）/ `auto` / `mainland` / `crossborder` |
+| `YINGCE_CROSSBORDER_ORIGIN` | `https://www.creart.vip` | 跨境入口；与大陆入口相同时自动降级为单线路 |
+| `YINGCE_API_ORIGIN` | `https://app.topapis.cn` | 大陆入口 |
+
+`shadow` 模式只记录判定结果、不改变流量，用于上线前观察判定是否准确。
+线路结果缓存 15 分钟，期间不重复探测；跨境线路连续 2 次 5xx 熔断 5 分钟。
+
+```bash
+npm run verify:route                                    # 直连下测
+YINGCE_VERIFY_PROXY=http://127.0.0.1:7897 npm run verify:route   # 模拟开梯子
+```
+
+**为什么不能用 `HTTP_PROXY` 环境变量测**：Chromium 的 `net.fetch` 只认系统代理，
+不认环境变量。脚本用 `--proxy-server` 让整个网络栈走代理，才是与真实客户端一致的路径。
+
 ## 命令
 
 ```bash
