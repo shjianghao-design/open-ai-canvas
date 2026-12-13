@@ -30,7 +30,25 @@ function resolveVersion() {
 	return "0.0.0-dev";
 }
 
+/**
+ * 客户端自身的版本号，取自 desktop/package.json 的 version。
+ *
+ * 必须与 resolveVersion() 严格区分：
+ *   - resolveVersion() 取仓库根 VERSION，是**网站**版本（如 1.9.2-mc-r1）；
+ *   - 本函数取 package.json，是**客户端**版本（如 0.1.0），也是 electron-builder
+ *     写进安装包的版本、更新源 latest.yml 的 version。
+ * 客户端向服务端上报、与更新源比对，用的都必须是后者。历史上 preload 误用了前者，
+ * 导致 0.1.0 的客户端上报 1.9.2-mc-r1，强制升级链路静默失效。
+ */
+function resolveDesktopVersion() {
+	const pkgFile = join(root, "package.json");
+	if (!existsSync(pkgFile)) return "0.0.0";
+	const pkg = JSON.parse(readFileSync(pkgFile, "utf8"));
+	return String(pkg.version ?? "0.0.0").trim() || "0.0.0";
+}
+
 const version = resolveVersion();
+const desktopVersion = resolveDesktopVersion();
 mkdirSync(join(outDir, "main"), { recursive: true });
 mkdirSync(join(outDir, "preload"), { recursive: true });
 
@@ -43,6 +61,8 @@ const shared = {
 	minify: false, // 保留可读性，便于线上问题定位；如需减小体积可在发布构建打开
 	define: {
 		"process.env.YINGCE_BUILD_VERSION": JSON.stringify(version),
+		// preload 在拿不到主进程版本时的兜底值，必须是客户端版本而不是网站版本。
+		"process.env.YINGCE_DESKTOP_VERSION": JSON.stringify(desktopVersion),
 	},
 	external: [
 		// Electron 与 electron-updater 由运行时提供，不能打进 bundle。

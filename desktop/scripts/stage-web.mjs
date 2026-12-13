@@ -82,7 +82,15 @@ async function main() {
 		throw new Error(`web/dist 不存在，请先在 web 目录执行 npm run build\n路径：${webDist}`);
 	}
 
-	await rm(outDir, { recursive: true, force: true });
+	// 某些受管环境（如 IDE 沙箱）会把 node 的 rm 劫持成调用外部回收站程序，
+	// 该程序在无桌面会话时超时，导致暂存永远失败。此时允许调用方预先清空
+	// 目标目录并置 YINGCE_SKIP_STAGE_CLEAN=1 跳过这里的删除动作。
+	// 仅为构建脚本的兼容开关，不影响运行时行为。
+	if (process.env.YINGCE_SKIP_STAGE_CLEAN === "1") {
+		console.info("[stage-web] 跳过清空 web-dist（YINGCE_SKIP_STAGE_CLEAN=1）");
+	} else {
+		await rm(outDir, { recursive: true, force: true });
+	}
 	await mkdir(outDir, { recursive: true });
 
 	const entries = await readdir(webDist, { withFileTypes: true });

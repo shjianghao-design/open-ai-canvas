@@ -18,11 +18,37 @@ function on(channel: string, handler: (...args: unknown[]) => void): Unsubscribe
 	return () => ipcRenderer.removeListener(channel, listener);
 }
 
+/**
+ * 客户端版本号的唯一权威来源：主进程。
+ *
+ * 为什么不在 preload 里直接读 process.env.YINGCE_BUILD_VERSION：
+ * 该值由构建期 define 注入，取自仓库根 VERSION（形如 v1.9.2-mc-r1），
+ * 而安装包版本由 electron-builder 取 package.json 的 version（0.1.1）。
+ * 二者语义不同 —— 前者是网站版本，后者是客户端版本。历史上 preload 用了前者，
+ * 导致装到用户机器上的 0.1.1 客户端向服务端上报 1.9.2-mc-r1：
+ * 服务端一旦启用 CANVAS_DESKTOP_MIN_VERSION，这个客户端会被判为「版本足够新」
+ * 而永远收不到 426，强制升级链路整条失效，且没有任何报错可查。
+ *
+ * 主进程 updater.currentVersion() 在打包态返回 app.getVersion()，与更新源
+ * latest.yml 的 version 同一来源，因此这里改为同步取主进程的值。
+ */
+function resolveVersion(): string {
+	try {
+		const value = ipcRenderer.sendSync("desktop:get-version");
+		if (typeof value === "string" && value.trim()) return value.trim();
+	} catch {
+		/* 同步调用失败时退回客户端版本，保证 renderer 不会拿到空串或网站版本 */
+	}
+	// 兜底用的是 package.json 的版本（0.1.1 这类），不是仓库 VERSION（1.9.2-mc-r1）。
+	// 用错会让客户端谎报版本，见上方说明。
+	return process.env.YINGCE_DESKTOP_VERSION ?? "0.0.0-dev";
+}
+
 const api = {
 	/** 运行环境标识，渲染层据此启用桌面端分支（下载路径、剪贴板、快捷键提示等）。 */
 	platform: process.platform as NodeJS.Platform,
 	isDesktop: true as const,
-	version: process.env.YINGCE_BUILD_VERSION ?? "0.0.0-dev",
+	version: resolveVersion(),
 
 	window: {
 		minimize: () => ipcRenderer.invoke("desktop:window-minimize"),

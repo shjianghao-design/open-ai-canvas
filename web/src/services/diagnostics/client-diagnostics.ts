@@ -63,9 +63,10 @@ export function initializeClientDiagnostics() {
             // 只在桌面环境设置：Web 端不带这个头，后端就完全跳过版本协商，
             // 保证现有网页用户行为零变化。
             const desktopApi = typeof window !== "undefined" ? window.yingceDesktop : undefined;
-            if (desktopApi?.version) {
+            const desktopVersion = normalizeDesktopVersion(desktopApi?.version);
+            if (desktopVersion) {
                 config.headers = config.headers ?? {};
-                (config.headers as Record<string, string>)["X-Desktop-Version"] = desktopApi.version;
+                (config.headers as Record<string, string>)["X-Desktop-Version"] = desktopVersion;
             }
             requestMeta.set(config, { startedAt: performance.now(), traceId });
             return config;
@@ -230,6 +231,21 @@ function readHeader(headers: unknown, key: string) {
     if (typeof candidate.get === "function") return candidate.get(key) || undefined;
     const value = candidate[key] ?? candidate[key.toLowerCase()];
     return typeof value === "string" ? value : undefined;
+}
+
+/**
+ * 校验并规范化桌面端上报的版本号。
+ *
+ * preload 若把 version 暴露成 Promise（异步取值写在字面量里就会这样），
+ * 直接塞进请求头会变成 "[object Promise]"。后端解析版本失败时按「无法比较」
+ * 处理并放行，于是强制升级静默失效 —— 排查时只能看到一串正常请求。
+ * 因此这里只接受形如 1.2.3 / 1.2.3-beta.1 的语义化版本，其余一律不带头。
+ */
+function normalizeDesktopVersion(value: unknown): string {
+    if (typeof value !== "string") return "";
+    const trimmed = value.trim();
+    if (!/^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/.test(trimmed)) return "";
+    return trimmed;
 }
 
 // 诊断只在真实浏览器里有地址。测试与 SSR 环境里 `window` 可能存在但 `window.location` 不存在

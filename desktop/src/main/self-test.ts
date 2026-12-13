@@ -10,12 +10,13 @@
  * 不做网络请求：离线也要能跑通，否则「首屏本地化」这个核心卖点就无从证明。
  */
 
-import { app, net } from "electron";
-import { statSync, writeFileSync } from "node:fs";
+import { app, BrowserWindow, ipcMain, net } from "electron";
+import { readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { APP_ORIGIN } from "./config";
+import { APP_ORIGIN, APP_VERSION } from "./config";
 import { PATHS, registerLocalProtocol } from "./protocol";
+import { currentVersion } from "./updater";
 
 const STATIC_ROOT = PATHS.STATIC_ROOT;
 
@@ -95,6 +96,71 @@ export async function runSelfTest(): Promise<void> {
 		}
 	}
 	check("图标资源存在", iconOk, iconDetail.trim());
+
+	// ⑤ preload 必须真的在产物里，且暴露名与版本来源正确。
+	//    这一项是事后补的：0.1.0 首次发布时 asar 里的 preload 把 version 写成了
+	//    构建期的 VERSION（1.9.2-mc-r1），而安装包版本是 0.1.0。后果是客户端向
+	//    服务端上报的版本比真实版本大得多，服务端启用最低版本后这个客户端永远
+	//    收不到 426 —— 升级链路静默失效，且日志里看不出任何异常。
+	//    因此这里同时断言「文件存在」和「不再直接固化构建期版本」。
+	let preloadOk = false;
+	let preloadDetail = "";
+	try {
+		const preloadPath = join(__dirname, "../preload/index.cjs");
+		const source = readFileSync(preloadPath, "utf8");
+		const hasBridge = source.includes("exposeInMainWorld") && source.includes("yingceDesktop");
+		// 修复后 preload 通过 IPC 取版本，不应再出现 VERSION 文件里的旧值。
+		const bakedOldVersion = source.includes(APP_VERSION) && APP_VERSION !== app.getVersion();
+		preloadOk = hasBridge && !bakedOldVersion;
+		preloadDetail = `bridge=${hasBridge} baked=${APP_VERSION} runtime=${app.getVersion()} stale=${bakedOldVersion}`;
+	} catch (error) {
+		preloadDetail = `读取 preload 失败: ${String(error)}`;
+	}
+	check("preload 存在且版本来自主进程", preloadOk, preloadDetail);
+
+	// ⑥ 真实窗口里读一次 window.yingceDesktop。
+	//    ⑤ 只是读文件文本，能证明「没有固化旧版本」，但证明不了 contextBridge
+	//    在 sandbox:true 下真的把对象挂上去了 —— 后者受 Electron 版本、fuse 位、
+	//    preload 路径任何一处影响，只有真开一个窗口才算数。
+	//    这也顺带验证 preload 的同步取版本通道能拿到主进程的值。
+	let injectOk = false;
+	let injectDetail = "";
+	try {
+		ipcMain.on("desktop:get-version", event => {
+			event.returnValue = currentVersion();
+		});
+		const win = new BrowserWindow({
+			show: false,
+			webPreferences: {
+				preload: join(__dirname, "../preload/index.cjs"),
+				contextIsolation: true,
+				nodeIntegration: false,
+				sandbox: true,
+			},
+		});
+		const html = `<!doctype html><html><body><script>
+			const api = window.yingceDesktop;
+			window.__probe = {
+				present: Boolean(api),
+				isDesktop: api ? api.isDesktop : null,
+				version: api ? api.version : null,
+				isString: api ? typeof api.version === "string" : false
+			};
+		</script></body></html>`;
+		await win.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
+		const probe = (await win.webContents.executeJavaScript("window.__probe")) as {
+			present: boolean;
+			isDesktop: boolean | null;
+			version: string | null;
+			isString: boolean;
+		};
+		injectOk = probe.present && probe.isDesktop === true && probe.isString && String(probe.version) === currentVersion();
+		injectDetail = `present=${probe.present} isDesktop=${probe.isDesktop} version=${probe.version} expect=${currentVersion()}`;
+		win.destroy();
+	} catch (error) {
+		injectDetail = `探测失败: ${String(error)}`;
+	}
+	check("渲染层能拿到 window.yingceDesktop 且版本正确", injectOk, injectDetail);
 
 	const failed = results.filter(r => !r.pass);
 	const lines = results.map(r => `${r.pass ? "  OK " : "  !! "}${r.name} | ${r.detail}`);

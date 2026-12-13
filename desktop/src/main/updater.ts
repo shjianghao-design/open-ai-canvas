@@ -93,6 +93,16 @@ export function initUpdater(updaterHooks: UpdaterHooks): void {
 	autoUpdater.autoInstallOnAppQuit = true;
 	// 允许降级：服务端回滚版本时老客户端能跟上。
 	autoUpdater.allowDowngrade = true;
+	/**
+	 * 关闭差分（blockmap）更新，始终全量下载。
+	 *
+	 * 原因：electron-builder 生成 .blockmap 与 latest.yml 都在 signtool 签名**之前**，
+	 * 而签名会往 PE 尾部追加证书与时间戳（本包实测体积 +8557 字节）。
+	 * 于是线上的 blockmap 与真实安装包对不上，客户端按差分拉取后会在校验阶段失败，
+	 * 用户看到的是「下载完成但更新失败」，且必须重下一次全量包 —— 体验比直接全量更差。
+	 * 安装包约 97MB，全量下载在当前带宽下代价可接受，换取确定性。
+	 */
+	autoUpdater.disableDifferentialDownload = true;
 
 	autoUpdater.on("checking-for-update", () => hooks?.onState({ status: "checking" }));
 	autoUpdater.on("update-available", info => {

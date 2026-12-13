@@ -254,6 +254,22 @@ function senderWindow(event: Electron.IpcMainInvokeEvent | Electron.IpcMainEvent
 }
 
 function registerIpc(): void {
+	/**
+	 * 客户端版本的同步取值通道，供 preload 在 contextBridge 暴露前调用。
+	 *
+	 * 必须用 sendSync 而不是 invoke：preload 里 version 是 api 对象的字面量属性，
+	 * 在 exposeInMainWorld 那一刻就要求值完成；异步取会拿到 Promise，
+	 * 渲染层 `if (api.version)` 会把 Promise 判成真值而通过，随后以
+	 * "[object Promise]" 当版本号上报，比缺失更难排查。
+	 *
+	 * 用 currentVersion() 而不是构建期常量：打包态它返回 app.getVersion()，
+	 * 与更新源 latest.yml 的 version 同源，保证「上报给服务端的版本」和
+	 * 「更新器比较的版本」永远是同一个数。
+	 */
+	ipcMain.on("desktop:get-version", event => {
+		event.returnValue = currentVersion();
+	});
+
 	ipcMain.handle("desktop:window-minimize", event => senderWindow(event)?.minimize());
 
 	ipcMain.handle("desktop:window-toggle-maximize", event => {
