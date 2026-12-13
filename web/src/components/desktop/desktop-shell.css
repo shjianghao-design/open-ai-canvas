@@ -1,0 +1,42 @@
+/* 桌面端外壳。只在 window.yingceDesktop 存在的环境生效（.desktop-shell 只由
+   DesktopShell 在桌面端渲染），Web 端不会命中下面任何一条规则。
+
+   核心问题是高度换算：页面里大量使用 h-dvh（= 1 个视口高度）。标题栏占掉
+   40px 之后，如果内容区仍按 100dvh 计算，底部会有 40px 被裁掉（画布的底部
+   工具栏、登录页的「注册」按钮都会消失）。所以把该作用域内的视口单位高度
+   折算为「父容器剩余高度」。
+
+   Tailwind 的工具类在 @layer utilities 里，本文件是不分层样式，未分层规则
+   在层叠中优先于任何分层规则，因此无需 !important 也能覆盖。 */
+
+.desktop-shell-content .h-dvh {
+    height: 100%;
+}
+
+.desktop-shell-content .max-h-dvh {
+    max-height: 100%;
+}
+
+.desktop-shell-content .min-h-dvh {
+    min-height: 100%;
+}
+
+/* 拖拽区：整条标题栏可拖动窗口，按钮与可点元素必须退出拖拽区，
+   否则点击会被识别成「开始拖拽」，按钮点不动。 */
+.desktop-titlebar {
+    -webkit-app-region: drag;
+}
+
+.desktop-titlebar button,
+.desktop-titlebar a,
+.desktop-titlebar input,
+.desktop-titlebar .desktop-titlebar-nav {
+    -webkit-app-region: no-drag;
+}
+
+/* 无边框窗口没有系统标题栏，画布内若出现全屏覆盖层（如对话框遮罩）
+   不应盖住标题栏，否则用户失去最小化/关闭入口。 */
+.desktop-shell .desktop-titlebar {
+    position: relative;
+    z-index: 2147483000;
+}

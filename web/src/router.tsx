@@ -3,6 +3,7 @@ import { createBrowserRouter, Navigate, Outlet, redirectDocument, useLocation, t
 import { lazyAdminPage } from "@/pages/admin/admin-page-loader";
 
 import { AuthDialogHost } from "@/components/auth/auth-dialog-host";
+import { DesktopShell } from "@/components/desktop/desktop-shell";
 import { RequireAuth } from "@/components/auth/require-auth";
 import { RequireSkillAdmin } from "@/components/auth/require-skill-admin";
 // 功能开关守卫包在页面 Suspense 之外，懒加载会让整个工作区退回全屏加载页；体积很小，直接静态引入。
@@ -129,10 +130,10 @@ function AuthenticatedWorkspaceLayout() {
 
 function RootLayout() {
     return (
-        <>
+        <DesktopShell>
             <Outlet />
             <AuthDialogHost />
-        </>
+        </DesktopShell>
     );
 }
 
