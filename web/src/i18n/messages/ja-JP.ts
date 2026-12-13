@@ -154,6 +154,7 @@ export const jaJP: Messages = {
             recoveryTitle: "パスワードの再設定",
             recoveryDescription: "アカウントのメールを確認してから、新しいパスワードを設定します。",
             dialogLabel: "ログインまたは新規登録",
+            downloadDesktop: "Windows アプリをダウンロード",
             tagline: "AI で映像とショートドラマをつくる制作プラットフォーム",
             features: {
                 drama: { title: "AI ショートドラマ", description: "脚本・絵コンテから完成まで一括制作" },

@@ -153,6 +153,7 @@ export const enUS: Messages = {
             recoveryTitle: "Reset your password",
             recoveryDescription: "Verify your account email, then set a new password.",
             dialogLabel: "Sign in or sign up",
+            downloadDesktop: "Download the Windows app",
             tagline: "An AI-powered studio for film and short drama",
             features: {
                 drama: { title: "AI short drama", description: "From script and storyboard to final cut" },

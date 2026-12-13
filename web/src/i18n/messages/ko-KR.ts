@@ -154,6 +154,7 @@ export const koKR: Messages = {
             recoveryTitle: "비밀번호 재설정",
             recoveryDescription: "계정 이메일을 인증한 뒤 새 비밀번호를 설정하세요.",
             dialogLabel: "로그인 또는 회원가입",
+            downloadDesktop: "Windows 앱 다운로드",
             tagline: "AI 기반 영상·숏드라마 제작 플랫폼",
             features: {
                 drama: { title: "AI 숏드라마", description: "대본·콘티부터 완성본까지 한 번에" },

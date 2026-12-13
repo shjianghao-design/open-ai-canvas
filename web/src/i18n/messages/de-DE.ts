@@ -154,6 +154,7 @@ export const deDE: Messages = {
             recoveryTitle: "Passwort zurücksetzen",
             recoveryDescription: "Bestätige die E-Mail deines Kontos und lege ein neues Passwort fest.",
             dialogLabel: "Anmelden oder registrieren",
+            downloadDesktop: "Windows-App herunterladen",
             tagline: "KI-gestütztes Studio für Film und Kurzserien",
             features: {
                 drama: { title: "KI-Kurzserien", description: "Vom Drehbuch bis zum fertigen Film" },

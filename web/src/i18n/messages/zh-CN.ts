@@ -155,6 +155,7 @@ export const zhCN = {
             recoveryTitle: "找回密码",
             recoveryDescription: "验证账号邮箱后，设置一个新的登录密码。",
             dialogLabel: "登录或注册",
+            downloadDesktop: "下载 Windows 客户端",
             tagline: "AI 驱动的影视与短剧创作平台",
             features: {
                 drama: { title: "AI 短剧", description: "剧本、分镜到成片，一站完成" },

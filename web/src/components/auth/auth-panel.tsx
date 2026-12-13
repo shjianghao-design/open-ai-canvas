@@ -1,9 +1,11 @@
 import { useId } from "react";
+import { MonitorDown } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useSearchParams } from "react-router";
 
 import { useAuthSettings } from "@/hooks/use-auth-entry";
 import type { AuthView } from "@/lib/auth-entry";
+import { isDesktop } from "@/lib/desktop-bridge";
 import { cn } from "@/lib/utils";
 import { useAppearanceStore } from "@/stores/use-appearance-store";
 import { useThemePack } from "@/themes/use-theme-pack";
@@ -51,6 +53,21 @@ export function AuthPanel({ view, onViewChange, next, onAuthenticated, variant }
                     <AuthRecoveryForm settings={settings} onViewChange={onViewChange} />
                 )}
             </div>
+            {/*
+              桌面客户端下载入口（游客可见）。
+              站内唯一的另一处入口在账号菜单里，必须先登录才能看到，未注册用户根本
+              找不到下载页；登录页 / 登录弹窗是访客必经之路，因此在这里补一个。
+              刻意用 <a> 而非路由跳转：/download 由 nginx 静态直出，不在 SPA 路由表内，
+              走 pushState 会命中 NotFound。桌面端内不显示，用户已经在用客户端。
+            */}
+            {!isDesktop() ? (
+                <div className="auth-panel-download">
+                    <a href="/download" target="_blank" rel="noopener">
+                        <MonitorDown aria-hidden />
+                        {t("auth.panel.downloadDesktop")}
+                    </a>
+                </div>
+            ) : null}
         </section>
     );
 }

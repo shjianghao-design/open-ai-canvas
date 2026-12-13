@@ -154,6 +154,7 @@ export const frFR: Messages = {
             recoveryTitle: "Réinitialiser le mot de passe",
             recoveryDescription: "Vérifiez l'e-mail du compte, puis définissez un nouveau mot de passe.",
             dialogLabel: "Connexion ou inscription",
+            downloadDesktop: "Télécharger l'application Windows",
             tagline: "Le studio de création vidéo et de mini-séries propulsé par l'IA",
             features: {
                 drama: { title: "Mini-séries IA", description: "Du scénario au montage final, en un seul endroit" },

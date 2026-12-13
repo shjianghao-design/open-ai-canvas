@@ -234,3 +234,41 @@
     -webkit-text-fill-color: var(--foreground);
     caret-color: var(--foreground);
 }
+
+/* --- 桌面客户端下载入口 ---
+   登录页与登录弹窗共用。访客态唯一可见的下载入口，所以保持低调但可点：
+   踩在 muted 层级、居中、带下划线提示可点击，不干扰主表单的视觉权重。 */
+.auth-panel-download {
+    display: flex;
+    justify-content: center;
+    margin-top: var(--space-6);
+}
+
+.auth-panel-download a {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1);
+    color: var(--auth-muted);
+    font-size: var(--fs-caption);
+    text-decoration: none;
+    transition: color var(--motion-instant) ease-out;
+}
+
+.auth-panel-download a:hover,
+.auth-panel-download a:focus-visible {
+    color: var(--foreground);
+    text-decoration: underline;
+    text-underline-offset: 3px;
+}
+
+.auth-panel-download a:focus-visible {
+    border-radius: var(--r-xs);
+    outline: var(--focus-ring-width) solid var(--ring);
+    outline-offset: 2px;
+}
+
+.auth-panel-download svg {
+    width: 13px;
+    height: 13px;
+    stroke-width: 1.75;
+}
