@@ -32,6 +32,7 @@ import { useCallback, useEffect, useState } from "react";
 import { useLocation, useNavigate } from "react-router";
 
 import { desktop } from "@/lib/desktop-bridge";
+import { useAppearanceStore } from "@/stores/use-appearance-store";
 
 /** macOS 红绿灯按钮占位宽度（后期启用 hiddenInset 时生效）。 */
 const MAC_TRAFFIC_LIGHT_INSET = 78;
@@ -43,6 +44,9 @@ export function DesktopTitleBar() {
 	const api = desktop();
 	const navigate = useNavigate();
 	const { pathname } = useLocation();
+	// 品牌名必须读后台配置，不能写死：线上运营配置的是「Create」，
+	// 硬编码「影策」会让标题栏与页面主体品牌不一致。
+	const brandName = useAppearanceStore((state) => state.appearance.brandName);
 	const [maximized, setMaximized] = useState(false);
 	const isMac = api?.platform === "darwin";
 
@@ -110,7 +114,9 @@ export function DesktopTitleBar() {
 				<NavButton label="回到首页" disabled={atRoot} onClick={goHome}>
 					<Home />
 				</NavButton>
-				<span className="ml-1.5 truncate text-xs font-medium text-white/50">影策</span>
+				{brandName ? (
+					<span className="ml-1.5 truncate text-xs font-medium text-white/50">{brandName}</span>
+				) : null}
 			</div>
 
 			{/* 右侧：窗口控制。Windows 才有最小化/最大化/关闭，macOS 用系统红绿灯。 */}
